@@ -691,6 +691,26 @@ lia-loot-cat[hidden] {
   --loot-cat-paw-detail: #a55d48;
 }
 
+.loot-cat-graphic[data-cat-variant="nyan"] {
+  --loot-cat-outline: #292048;
+  --loot-cat-fur: #b8b2e8;
+  --loot-cat-fur-dark: #8178c2;
+  --loot-cat-fur-light: #eeeaff;
+  --loot-cat-stripe: #ff83bf;
+  --loot-cat-marking: #8c82ca;
+  --loot-cat-whisker: #594c89;
+  --loot-cat-paw: #fff3ff;
+  --loot-cat-paw-detail: #9882cf;
+}
+
+.loot-cat-graphic[data-cat-variant="nyan"] .loot-cat-ear { fill: #ff98c8; }
+.loot-cat-graphic[data-cat-variant="nyan"] .loot-cat-eye-light { fill: #63edff; }
+.loot-cat-graphic[data-cat-variant="nyan"] .loot-cat-tag { display: none; }
+.loot-cat-graphic[data-cat-variant="nyan"] .loot-cat-sleep-body {
+  --loot-cat-fur-dark: #ff82be;
+  --loot-cat-stripe: #ffef78;
+}
+
 .loot-cat-shadow { fill: rgba(8, 15, 28, 0.34); }
 .loot-cat-outline { fill: var(--loot-cat-outline); }
 .loot-cat-fur { fill: var(--loot-cat-fur); }
@@ -1090,6 +1110,17 @@ body.loot-highscore-info-owned.loot-cat-owned .loot-cat-companion {
       var(--loot-cat-pupil-x, 0px),
       var(--loot-cat-pupil-y, 0px)
     );
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .loot-cat-companion[data-cat-state="idle"] .loot-cat-rainbow {
+    animation: loot-cat-rainbow 1.2s steps(3, end) infinite alternate;
+  }
+}
+
+@keyframes loot-cat-rainbow {
+  from { transform: translateY(2px); }
+  to { transform: translateY(-4px); }
 }
 
 .loot-cat-companion[data-cat-state="idle"] .loot-cat-tail {

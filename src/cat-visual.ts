@@ -6,6 +6,28 @@ import {
 } from "./cat-catalog.ts"
 import type { CatCollarColor } from "./cat-collar.ts"
 
+const NYAN_SKY = `
+  <g class="loot-cat-rainbow">
+    <path fill="#ff426e" d="M-25 55h15v-4h16v5h33v6H6v-5h-16v4h-15Z"/>
+    <path fill="#ff9636" d="M-18 61h8v-4H6v5h33v6H6v-5h-16v4h-8Z"/>
+    <path fill="#ffe44c" d="M-29 67h19v-4H6v5h33v6H6v-5h-16v4h-19Z"/>
+    <path fill="#47e29b" d="M-22 73h12v-4H6v5h33v6H6v-5h-16v4h-12Z"/>
+    <path fill="#36baff" d="M-17 79h7v-4H6v5h33v6H6v-5h-16v4h-7Z"/>
+    <path fill="#9858ff" d="M-26 85h16v-4H6v5h33v6H6v-5h-16v4h-16Z"/>
+  </g>
+  <g fill="#fff485" stroke="#573584" stroke-width="2">
+    <path d="M-17 23h5v7h6v5h-6v7h-5v-7h-6v-5h6ZM52 -16h4v5h5v4h-5v5h-4v-5h-5v-4h5Z"/>
+    <path fill="#fff" d="M7 2h4v4h4v4h-4v4H7v-4H3V6h4ZM-5 92h4v4h4v4h-4v4h-4v-4h-4v-4h4Z"/>
+  </g>
+`
+
+const NYAN_SWEATER = `
+  <path fill="#db3888" d="M34 59h43v5h3v7h6v17H27V72h6v-9h1Z"/>
+  <path fill="#ff82be" d="M36 63h38v5h5v15H32V73h4Z"/>
+  <path fill="#fff3fd" d="M36 76h5v4h-5ZM68 69h6v3h-6ZM43 68h3v4h-3Z"/>
+  <path fill="#ffdf4a" stroke="#813572" stroke-width="2" d="M54 68h5v5h6v4h-3v4h2v4h-5v-3h-5v3h-5v-4h2v-4h-3v-4h6Z"/>
+`
+
 export function createCatGraphic(
   ownerDocument: Document = document,
   variant: CatVariant = DEFAULT_CAT_VARIANT,
@@ -15,10 +37,12 @@ export function createCatGraphic(
   svg.classList.add("loot-cat-graphic")
   svg.dataset.catVariant = variant
   if (collar) svg.dataset.catCollar = collar
-  svg.setAttribute("viewBox", "0 0 112 104")
+  const nyan = variant === "nyan"
+  svg.setAttribute("viewBox", nyan ? "-32 -25 144 134" : "0 0 112 104")
   svg.setAttribute("shape-rendering", "crispEdges")
   svg.setAttribute("aria-hidden", "true")
   svg.innerHTML = `
+    ${nyan ? NYAN_SKY : ""}
     <rect class="loot-cat-shadow" x="11" y="97" width="94" height="6"/>
 
     <g class="loot-cat-pose loot-cat-pose--sleeping">
@@ -34,6 +58,7 @@ export function createCatGraphic(
         <path class="loot-cat-fur" d="M24 61h5V51h5l6 8h14l6-8h5v12h6v12h-6v6H54v6H31v-5H22v-5h-5v-8h7Z"/>
         <path class="loot-cat-ear" d="M30 51h5l5 8H30ZM60 51h5v10H54Z"/>
         <path class="loot-cat-fur-light" d="M22 69h20v-4h12v4h14v10h-8v6H31v-4h-9Z"/>
+        ${nyan ? '<path fill="#ff79a9" d="M24 71h9v5h-9ZM56 71h9v5h-9Z"/>' : ""}
         <path class="loot-cat-sleep-eye" d="M29 66h11v3H29ZM50 66h11v3H50Z"/>
         <path class="loot-cat-nose" d="M42 70h8v5h-3v3h-3v-3h-2Z"/>
         <path class="loot-cat-mouth" d="M44 77h4v4h6v3H44v-3h-6v-3h6Z"/>
@@ -51,6 +76,7 @@ export function createCatGraphic(
       <g class="loot-cat-tail">
         <path class="loot-cat-outline" d="M74 58h12V47h9v5h8v8h5v26h-6v8H76V82h20v-5h5V62h-5v13h-9v8H74Z"/>
         <path class="loot-cat-fur-dark" d="M79 62h11V53h4v5h6v6h4v18h-6v7H80v-4h19v-6h5V63h-8v14h-7v7H79Z"/>
+        ${nyan ? '<path class="loot-cat-fur-dark" d="M94 61h10v21H88v-7h6Z"/>' : ""}
         <path class="loot-cat-stripe" d="M96 59h8v6h-8ZM96 71h8v6h-8ZM90 83h9v6h-9Z"/>
       </g>
 
@@ -60,6 +86,7 @@ export function createCatGraphic(
         <path class="loot-cat-fur-dark" d="M70 61h10v10h6v21H69V77h-5V66h6Z"/>
         <path class="loot-cat-fur-light loot-cat-chest" d="M39 59h22v9h5v24H32V72h7Z"/>
         <path class="loot-cat-marking" d="M69 66h11v6H69ZM73 77h12v6H73Z"/>
+        ${nyan ? NYAN_SWEATER : ""}
         <g class="loot-cat-sit-paws">
           <rect class="loot-cat-outline" x="27" y="88" width="29" height="9"/>
           <rect class="loot-cat-outline" x="60" y="88" width="27" height="9"/>
@@ -86,6 +113,7 @@ export function createCatGraphic(
         </g>
 
         <path class="loot-cat-fur-light" d="M25 43h22v-4h12v5h17v12h-9v5H38v-4H25Z"/>
+        ${nyan ? '<path fill="#ff79a9" d="M30 46h10v6H30ZM64 46h10v6H64Z"/>' : ""}
         <path class="loot-cat-nose" d="M43 44h9v6h-3v3h-4v-3h-2Z"/>
         <path class="loot-cat-mouth" d="M45 52h4v5h7v3H45v-3h-6v-3h6Z"/>
         <path class="loot-cat-whisker" d="M10 41h20v2H10ZM7 49h23v2H7ZM10 57h20v2H10ZM76 41h20v2H76ZM76 49h23v2H76ZM76 57h20v2H76Z"/>

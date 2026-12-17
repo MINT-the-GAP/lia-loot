@@ -15,6 +15,8 @@ import: ../../../README.md
 
 @Katze(grau)
 
+@Katze(nyan)
+
 @Schatztruhe
 
 Welche Zahl ist zwei?

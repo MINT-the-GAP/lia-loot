@@ -164,7 +164,7 @@ test("findet die Pixelkatze und reagiert auf Fund, Aufgabe und Inaktivität", as
   await expect(companion).toHaveAccessibleName("Pixelkatze sitzt bereit.")
 })
 
-test("schaltet gefundene Katzenfarben über die Ressourcenleiste um", async ({
+test("wechselt Katzenfarben und den Nyan-Skin über die Ressourcenleiste", async ({
   page,
 }) => {
   test.setTimeout(90_000)
@@ -219,6 +219,28 @@ test("schaltet gefundene Katzenfarben über die Ressourcenleiste um", async ({
   )
   await expect(petSubbar).toBeHidden()
 
+  const nyanPickup = page.getByRole("button", {
+    exact: true,
+    name: "Pixelkatze mit Nyan-Skin einsammeln",
+  })
+  await expect(nyanPickup.locator(".loot-cat-rainbow")).toBeVisible()
+  await nyanPickup.click()
+  await expect(companion.locator(".loot-cat-rainbow")).toBeVisible()
+  await expect(petControl.locator(".loot-cat-rainbow")).toBeVisible()
+
+  await petControl.click()
+  const nyanChoice = page.getByRole("button", {
+    exact: true,
+    name: "Nyan-Skin auswählen",
+  })
+  await expect(nyanChoice).toHaveAttribute("aria-pressed", "true")
+  await orangeChoice.click()
+  await expect(companion.locator(".loot-cat-rainbow")).toHaveCount(0)
+  await expect(petControl.locator(".loot-cat-rainbow")).toHaveCount(0)
+  await petControl.click()
+  await nyanChoice.click()
+  await expect(companion.locator(".loot-cat-rainbow")).toBeVisible()
+
   await page.reload({ waitUntil: "domcontentloaded" })
   await expect
     .poll(
@@ -228,8 +250,13 @@ test("schaltet gefundene Katzenfarben über die Ressourcenleiste um", async ({
     .toBe("ready")
   await expect(companion.locator(".loot-cat-graphic")).toHaveAttribute(
     "data-cat-variant",
-    "orange",
+    "nyan",
   )
+  const rainbow = companion.locator(".loot-cat-rainbow")
+  await expect(rainbow).toBeVisible()
+  await page.emulateMedia({ reducedMotion: "reduce" })
+  await expect(rainbow).toHaveCSS("animation-name", "none")
+  await expect(nyanPickup).toHaveCount(0)
   await expect(
     page.getByRole("button", { name: /Pixelkatze einsammeln/u }),
   ).toHaveCount(0)

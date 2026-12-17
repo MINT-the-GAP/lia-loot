@@ -93,6 +93,15 @@ test("migriert Katzenzustand ohne Halsbänder auf die aktuelle Version", () => {
   })
 })
 
+test("erkennt den Nyan-Skin als eigene Variante neben den Fellfarben", () => {
+  assert.deepEqual(extractCatVariantOptions(["Nyan", "startinventar"]), {
+    errors: [],
+    values: ["startinventar"],
+    variant: "nyan",
+  })
+  assert.equal(extractCatVariantOptions(["nyan", "grau"]).errors.length, 1)
+})
+
 test("liest deutsche Farbnamen und lässt andere Katzenoptionen übrig", () => {
   assert.deepEqual(extractCatVariantOptions(["grau", "12s"]), {
     errors: [],

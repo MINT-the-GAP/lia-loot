@@ -1481,17 +1481,20 @@ Einsammeln sitzt sie dauerhaft unten rechts und reagiert auf den Lernfortschritt
 @Katze(schwarz)
 @Katze(weiß)
 @Katze(dreifarbig)
+@Katze(nyan)
 
 ```markdown
 @Katze
+@Katze(nyan)
 @Katze(grau; anker; 12s)
 @Katze(dreifarbig; erde-unsichtbar; theme=blau)
 ```
 
 Als Fellfarben stehen `orange` (Standard), `grau`, `schwarz`, `weiß` und
-`dreifarbig` zur Verfügung. Jede Farbe ist ein eigener Fund. Wird eine neue
-Farbe eingesammelt, erscheint sie in der Pet-Auswahl der Ressourcenleiste und
-wird zunächst automatisch als Begleiter aktiviert.
+`dreifarbig` zur Verfügung. Mit `@Katze(nyan)` bekommt die Pixelkatze einen
+Regenbogenschweif und einen rosa Pulli mit goldenem Stern. Jede Variante zählt als eigener
+Fund. Sobald du sie einsammelst, erscheint sie in der Begleiterauswahl der
+Ressourcenleiste und wird automatisch aktiv.
 
 Die Katze unterstützt dieselben Sichtbarkeits-, Verzögerungs-, Verbergungs- und
 direkten `erde`-/`pflanze`-Optionen wie andere Funditems. Kurse ohne

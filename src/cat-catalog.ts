@@ -4,6 +4,7 @@ export const CAT_VARIANTS = [
   "black",
   "white",
   "calico",
+  "nyan",
 ] as const
 
 export type CatVariant = (typeof CAT_VARIANTS)[number]
@@ -36,6 +37,10 @@ const DEFINITIONS: Readonly<Record<CatVariant, CatVariantDefinition>> = {
     label: "Dreifarbige Katze",
     pickupLabel: "Dreifarbige Pixelkatze einsammeln",
   },
+  nyan: {
+    label: "Nyan-Skin",
+    pickupLabel: "Pixelkatze mit Nyan-Skin einsammeln",
+  },
 }
 
 const VARIANT_BY_OPTION: Readonly<Record<string, CatVariant>> = {
@@ -59,6 +64,7 @@ const VARIANT_BY_OPTION: Readonly<Record<string, CatVariant>> = {
   dreifarbige: "calico",
   glückskatze: "calico",
   glueckskatze: "calico",
+  nyan: "nyan",
 }
 
 export interface CatVariantOptions {

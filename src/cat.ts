@@ -580,7 +580,10 @@ function setCatGraphicAppearance(
   variant: CatVariant,
   collar: CatCollarColor | null,
 ): void {
-  graphic.dataset.catVariant = variant
+  if (graphic.dataset.catVariant !== variant) {
+    graphic.replaceWith(createCatGraphic(graphic.ownerDocument, variant, collar))
+    return
+  }
   if (collar) graphic.dataset.catCollar = collar
   else delete graphic.dataset.catCollar
 }
