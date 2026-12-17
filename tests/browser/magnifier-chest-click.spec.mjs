@@ -8,6 +8,21 @@ function editorUrl() {
   return editorPath + "?" + new URL(fixturePath, testOrigin).href
 }
 
+async function scrollToChest(page, concealedContent) {
+  // Removing the pickup after its animation moves the chest up the slide.
+  await expect(page.locator("[data-loot-magnifier-button]")).toHaveCount(0)
+
+  // LiaScript can replace the wrapper during layout. Retry only the measurement.
+  let box
+  await expect(async () => {
+    await concealedContent.scrollIntoViewIfNeeded({ timeout: 2_000 })
+    box = await concealedContent.boundingBox({ timeout: 2_000 })
+    expect(box?.width).toBeGreaterThan(0)
+    expect(box?.height).toBeGreaterThan(0)
+  }).toPass({ timeout: 10_000 })
+  return box
+}
+
 async function mouseClick(page, locator) {
   await locator.scrollIntoViewIfNeeded()
   const box = await locator.boundingBox()
@@ -105,13 +120,10 @@ test("oeffnet eine zauberstaubverdeckte Truhe mit echten Mausereignissen", async
   const concealedContent = chestHost.locator(
     ":scope > .loot-magnifier-secret__content",
   )
+  const box = await scrollToChest(page, concealedContent)
   await chestButton.evaluate((button) => {
     button.replaceWith(button.cloneNode(true))
   })
-  await concealedContent.scrollIntoViewIfNeeded()
-  const box = await concealedContent.boundingBox()
-  expect(box).not.toBeNull()
-  if (!box) throw new Error("Die verdeckte Truhe hat keine Geometrie.")
 
   const chestCenter = {
     x: box.x + box.width / 2,
@@ -215,16 +227,10 @@ test.describe("Touch-Lupe", () => {
     expect(initialLensBox).not.toBeNull()
     if (!initialLensBox) throw new Error("Die Touch-Lupe hat keine Geometrie.")
 
-    await concealedContent.evaluate((element) => {
-      element.scrollIntoView({ block: "center", inline: "center" })
-    })
-    const chestBox = await concealedContent.boundingBox()
+    const chestBox = await scrollToChest(page, concealedContent)
     const handleBox = await panHandle.boundingBox()
-    expect(chestBox).not.toBeNull()
     expect(handleBox).not.toBeNull()
-    if (!chestBox || !handleBox) {
-      throw new Error("Touch-Ziel oder Lupengriff hat keine Geometrie.")
-    }
+    if (!handleBox) throw new Error("Der Lupengriff hat keine Geometrie.")
 
     const lensCenter = {
       x: initialLensBox.x + initialLensBox.width / 2,
