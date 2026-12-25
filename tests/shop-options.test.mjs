@@ -2,6 +2,8 @@ import assert from "node:assert/strict"
 import test from "node:test"
 
 import { parseShopOptions } from "../src/shop-options.ts"
+import { KEY_COLORS } from "../src/key-colors.ts"
+import { CAT_VARIANTS } from "../src/cat-catalog.ts"
 
 test("liest Werkzeuge, Ressourcen, Puzzleteile und variable Perks", () => {
   const parsed = parseShopOptions(
@@ -89,15 +91,62 @@ test("liest Highscore-Schild und Highscorewert als Unlocks", () => {
   ])
 })
 
-test("begrenzt Angebotszahl, Mengen, Prozentwerte und leere Shops", () => {
+test("prüft Mengen und Prozentwerte und öffnet Angebote jenseits der alten Grenze", () => {
   assert.equal(parseShopOptions("").offers.length, 0)
   assert.match(parseShopOptions("").errors[0], /keine Angebote/u)
   assert.match(parseShopOptions("gold-1000000=1gold").errors[0], /999999/u)
   assert.match(parseShopOptions("lupenradius-0=1gold").errors[0], /positive/u)
 
-  const tooMany = parseShopOptions(
-    Array.from({ length: 25 }, (_, index) => `energie-${index + 1}=1gold`).join(";"),
-  )
-  assert.equal(tooMany.offers.length, 24)
-  assert.match(tooMany.errors[0], /höchstens 24/u)
+  const moreOffers = parseShopOptions([
+    ...Array.from({ length: 24 }, (_, index) => `energie-${index + 1}=1gold`),
+    "axt=2gold",
+    "unbekannt=1gold",
+    "energie-30=1gold",
+  ].join(";"))
+  assert.equal(moreOffers.offers.length, 26)
+  assert.equal(moreOffers.offers[24].product.tool, "axe")
+  assert.equal(moreOffers.offers[25].index, 26)
+  assert.match(moreOffers.errors[0], /^Angebot 26:/u)
+})
+
+test("unterstützt Werkzeuge, die gesamte Schlüssel- und Katzenpalette und Futter", () => {
+  const parsed = parseShopOptions([
+    "axt=1gold",
+    "steinaxt=1gold",
+    ...KEY_COLORS.map((color) => `key-${color}=1gold`),
+    ...CAT_VARIANTS.map((variant) => `katze-${variant}=1gold`),
+    "schlüssel-grün=1gold",
+    "katze-weiß=1gold",
+    "futter-energie-2=1gold | limit=3",
+  ].join(";"))
+  assert.deepEqual(parsed.errors, [])
+  assert.deepEqual(parsed.offers.slice(0, 2).map((offer) => offer.product.tool), ["axe", "axe"])
+  assert.deepEqual(parsed.offers.filter(({ product }) => product.kind === "key").map(
+    ({ product }) => product.color,
+  ), [...KEY_COLORS, "green"])
+  assert.deepEqual(parsed.offers.filter(({ product }) => product.kind === "cat").map(
+    ({ product }) => product.variant,
+  ), [...CAT_VARIANTS, "white"])
+  assert.deepEqual(parsed.offers.at(-1).product, {
+    kind: "food",
+    reward: { kind: "resource", resource: "energy", amount: 2 },
+    rewardSource: "energie-2",
+  })
+})
+
+test("wendet Kauflimits nur auf unterstützte Artikel an", () => {
+  const parsed = parseShopOptions([
+    "energie-5=2gold|limit=3",
+    "schluessel-rot=1gold | limit=unbegrenzt",
+    "katze-nyan=3gold",
+    "axt=2gold | limit=2",
+    "futter-futter-energie-2=1gold",
+    "gold-1=1diamant | limit=0",
+    "energie-1=1gold | limit=2 | limit=3",
+    "constructor=1gold",
+    "katze-constructor=1gold",
+  ].join(";"))
+  assert.deepEqual(parsed.offers.map(({ limit }) => limit), [3, "unlimited", 1])
+  assert.equal(parsed.errors.length, 6)
+  assert.match(parsed.errors[1], /Futterbelohnung/u)
 })

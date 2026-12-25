@@ -137,6 +137,51 @@ test("wendet stets den stärksten freigeschalteten Axt-Perk an", () => {
   assert.equal(restored.axeTier(), "diamond")
 })
 
+test("migriert alte Käufe, Fund-IDs und Perks zu Kaufzählern", () => {
+  const session = browserSession()
+  new ShopStore().recordPurchase("legacy")
+  const [key] = session.keys()
+  session.set(key, JSON.stringify({
+    version: 1,
+    purchased: ["shop:a:offer:0", "pickup:atlas", "start-inventory:perk:3:0"],
+    perks: { "energy-chest": 10, "magnifier-radius": 15, "flashlight-radius": 0 },
+    unlocks: { atlas: true, "axe-gold": true },
+  }))
+
+  const restored = new ShopStore()
+  assert.equal(restored.purchaseCount("shop:a:offer:0"), 1)
+  assert.equal(restored.isPurchased("pickup:atlas"), true)
+  assert.equal(restored.isPurchased("start-inventory:perk:3:0"), true)
+  assert.equal(restored.hasUnlock("atlas"), true)
+  assert.equal(restored.axeTier(), "gold")
+  assert.equal(restored.perk("magnifier-radius"), 15)
+  assert.equal(restored.recordPurchase("shop:a:offer:0", undefined, { limit: 2 }), true)
+  assert.equal(new ShopStore().purchaseCount("shop:a:offer:0"), 2)
+})
+
+test("zählt nur erfolgreiche Käufe und trennt Limits nach Angebot und Kurs", () => {
+  browserSession()
+  const id = "shop:a:offer:0"
+  const first = new ShopStore()
+  const purchase = (store, limit, deliver) => store.recordPurchase(id, undefined, { limit, deliver })
+
+  assert.equal(purchase(first, 2, () => false), false)
+  assert.equal(first.purchaseCount(id), 0)
+  assert.equal(purchase(first, 2, () => true), true)
+  const restored = new ShopStore()
+  assert.equal(purchase(restored, 2, () => true), true)
+  assert.equal(purchase(restored, 2, () => assert.fail("Ausverkauft")), false)
+  assert.equal(restored.purchaseCount(id), 2)
+  assert.equal(restored.purchaseCount("shop:b:offer:0"), 0)
+
+  for (let count = 0; count < 10; count += 1) {
+    assert.equal(purchase(restored, "unlimited", () => true), true)
+  }
+  assert.equal(new ShopStore().purchaseCount(id), 12)
+  window.LIA.defaultCourseURL = "https://example.test/other.md"
+  assert.equal(new ShopStore().purchaseCount(id), 0)
+})
+
 test("würfelt nur den gebrochenen Anteil eines Energiekistenbonus", () => {
   assert.equal(applyPercentageBonus(1, 10, () => 0.09), 2)
   assert.equal(applyPercentageBonus(1, 10, () => 0.1), 1)

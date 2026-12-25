@@ -103,6 +103,8 @@ export interface CatFoodState {
   version: 1
   collected: string[]
   fed: string[]
+  rewards?: Record<string, string>
+  purchasePrices?: Record<string, ResourceCounts>
 }
 
 export interface GiftState {

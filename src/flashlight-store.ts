@@ -10,8 +10,8 @@ export class FlashlightStore {
 
   collect(): boolean {
     if (this.current.collected) return false
-    this.current = { version: 1, collected: true }
-    saveFlashlight(this.current)
+    const next = { version: 1, collected: true } as const
+    saveFlashlight(next, () => { this.current = next })
     return true
   }
 

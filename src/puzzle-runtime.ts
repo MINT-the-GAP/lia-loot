@@ -189,6 +189,7 @@ function pieceForHost(host: HTMLElement): PuzzlePieceDefinition | null {
   if (section === null) return null
   const candidates = catalog.pieces.filter(
     (piece) =>
+      !piece.shopOnly &&
       piece.valid &&
       piece.color === parsed.color &&
       piece.number === parsed.number &&
@@ -932,6 +933,9 @@ function completeDiscovery(nextCatalog: PuzzleCatalog): void {
   for (const error of nextCatalog.errors) {
     warnOnce("catalog:" + error, error)
   }
+  for (const warning of nextCatalog.warnings) {
+    warnOnce("catalog-warning:" + warning, "Autorenhinweis: " + warning)
+  }
   const validGates = nextCatalog.gates.filter((gate) => gate.valid)
   controller?.catalogReady(
     validGates.length,
@@ -1022,6 +1026,27 @@ export function installPuzzles(
     .then((discovery) => completeDiscovery(buildPuzzleCatalog(discovery)))
     .catch(failDiscovery)
   scheduleSync()
+}
+
+export function puzzleShopOfferProblem(host: HTMLElement, color: KeyColor, number: number): string | null {
+  const gate = catalog?.gates.find((candidate) =>
+    candidate.color === color && candidate.pattern.includes(number),
+  )
+  if (!gate) return "Das Puzzleteil gehört zu keinem gültig konfigurierten Puzzletor."
+
+  const section = hostSection(host, "data-shop-id")
+  if (section !== null && section === gate.section) {
+    const gateHost = [...host.ownerDocument.querySelectorAll<HTMLElement>(GATE_TAG)].find(
+      (candidate) => gateForHost(candidate) === gate,
+    )
+    if (!gateHost) return "Das zugehörige Puzzletor wird noch geladen."
+    if (gateHost.compareDocumentPosition(host) & Node.DOCUMENT_POSITION_FOLLOWING) {
+      return "Das Puzzleteil wird erst hinter seinem eigenen Tor angeboten."
+    }
+  } else if (section !== null && section > gate.section) {
+    return "Das Puzzleteil wird erst hinter seinem eigenen Tor angeboten."
+  }
+  return gate.valid ? null : "Das Puzzleteil gehört zu keinem gültig konfigurierten Puzzletor."
 }
 
 export function refreshPuzzles(): void {

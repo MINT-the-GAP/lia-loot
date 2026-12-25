@@ -131,9 +131,9 @@ export class PuzzleStore {
     ) {
       return false
     }
-    this.current.collected[color].push(number)
-    this.current.collected[color].sort((left, right) => left - right)
-    savePuzzles(this.current)
+    const collected = [...this.current.collected[color], number].sort((left, right) => left - right)
+    const next = { ...this.current, collected: { ...this.current.collected, [color]: collected } }
+    savePuzzles(next, () => { this.current = next })
     return true
   }
 

@@ -18,7 +18,7 @@ import {
 } from "./cat"
 import { catCollarLabel } from "./cat-collar"
 import { CatCompanionStore } from "./cat-store"
-import { installCatFood } from "./cat-food"
+import { installCatFood, refreshCatFoodInventory } from "./cat-food"
 import { CatFoodStore } from "./cat-food-store"
 import { KeyInventoryStore } from "./inventory-store"
 import {
@@ -93,7 +93,7 @@ import {
 import { calculateScore, createConfig } from "./score"
 import { installSecretSlides } from "./secret-slides"
 import { installSlidePortals } from "./slide-portal"
-import { installPuzzles, refreshPuzzles } from "./puzzle-runtime"
+import { installPuzzles, puzzleShopOfferProblem, refreshPuzzles } from "./puzzle-runtime"
 import {
   buildPuzzleCatalog,
   validPuzzleGateConfigurations,
@@ -102,15 +102,18 @@ import { PuzzleStore } from "./puzzle-store"
 import {
   installShops,
   refreshShops,
+  shopProductText,
   type ShopAvailability,
   type ShopPurchaseResult,
 } from "./shop"
-import type { ShopOffer } from "./shop-options"
+import { parseShopReward, type ShopOffer, type ShopReward } from "./shop-options"
 import {
   applyPercentageBonus,
   percentageRadius,
   ShopStore,
+  type ShopGrant,
 } from "./shop-store"
+import { commitShopTransaction } from "./shop-transaction"
 import { injectStyles } from "./style"
 import { HighscoreStore } from "./store"
 import {
@@ -371,22 +374,22 @@ function boot(courseMarkdown: string | null): void {
     collar: () => catStore.selectedCollar(),
     collars: () => catStore.unlockedCollars(),
     collected: () => catStore.isCollected(),
-    collectCollar: (color) => catStore.collectCollar(color),
-    collect: (variant) => catStore.collect(variant),
+    collectCollar: (color) => {
+      const collected = catStore.collectCollar(color)
+      if (collected) refreshCatFoodInventory()
+      return collected
+    },
+    collect: (variant) => {
+      const collected = catStore.collect(variant)
+      if (collected) refreshCatFoodInventory()
+      return collected
+    },
     isCollarUnlocked: (color) => catStore.isCollarUnlocked(color),
     isUnlocked: (variant) => catStore.isUnlocked(variant),
     selectCollar: (color) => catStore.selectCollar(color),
     select: (variant) => catStore.select(variant),
     selected: () => catStore.selectedVariant(),
     unlocked: () => catStore.unlockedVariants(),
-  })
-  installCatFood({
-    availableIds: () => catFoodStore.availableIds(),
-    collect: (foodId) => catFoodStore.collect(foodId),
-    feed: (foodId) => catFoodStore.feed(foodId),
-    isCatCollected: () => catStore.isCollected(),
-    isCollected: (foodId) => catFoodStore.isCollected(foodId),
-    isFed: (foodId) => catFoodStore.isFed(foodId),
   })
   installLootIf(
     {
@@ -401,6 +404,7 @@ function boot(courseMarkdown: string | null): void {
   installPuzzles(puzzleStore, {
     catalogReady: (total, solved) => {
       achievements.puzzleCatalogReady(total, solved)
+      refreshCatFoodInventory()
       refreshLootIf()
       refreshShops()
     },
@@ -408,7 +412,10 @@ function boot(courseMarkdown: string | null): void {
       refreshLootIf()
       refreshShops()
     },
-    pieceCollected: notifyCatItemFound,
+    pieceCollected: () => {
+      refreshCatFoodInventory()
+      notifyCatItemFound()
+    },
     gateSolved: (solved) => {
       achievements.puzzleGateSolved(solved)
       refreshLootIf()
@@ -490,6 +497,7 @@ function boot(courseMarkdown: string | null): void {
       const collected = magnifierStore.collect()
       if (collected) {
         refreshLootIf()
+        refreshCatFoodInventory()
         refreshShops()
         notifyCatItemFound()
       }
@@ -517,6 +525,7 @@ function boot(courseMarkdown: string | null): void {
     collect: () => {
       const collected = flashlightStore.collect()
       if (collected) {
+        refreshCatFoodInventory()
         refreshShops()
         notifyCatItemFound()
       }
@@ -535,6 +544,7 @@ function boot(courseMarkdown: string | null): void {
     collectTool: (kind) => {
       const collected = explorationStore.collectTool(kind)
       if (collected) {
+        refreshCatFoodInventory()
         refreshShops()
         notifyCatItemFound()
       }
@@ -560,67 +570,86 @@ function boot(courseMarkdown: string | null): void {
     },
   })
 
-  const shopAvailability = (
+  const rewardProblem = (product: ShopReward): ShopAvailability | null => {
+    switch (product.kind) {
+      case "atlas":
+        if (shopStore.hasUnlock("atlas")) {
+          return { message: "Die Atlaskarte ist bereits im Inventar.", state: "owned" }
+        }
+        break
+      case "collar":
+        if (catStore.isCollarUnlocked(product.color)) {
+          return { message: "Dieses Katzenhalsband ist bereits freigeschaltet.", state: "owned" }
+        }
+        break
+      case "cat":
+        if (catStore.isUnlocked(product.variant)) {
+          return { message: "Diese Katzenvariante ist bereits freigeschaltet.", state: "owned" }
+        }
+        break
+      case "unlock":
+        if (shopStore.hasEffectiveUnlock(product.unlock)) {
+          const message = axeTierForUnlock(product.unlock)
+            ? "Diese oder eine bessere Axtstufe ist bereits freigeschaltet."
+            : "Diese Verbesserung oder Freischaltung ist bereits vorhanden."
+          return { message, state: "owned" }
+        }
+        if (
+          (product.unlock === "atlas-course-counts" || product.unlock === "atlas-slide-info") &&
+          !shopStore.hasUnlock("atlas")
+        ) {
+          return { message: "Finde oder kaufe zuerst die Atlaskarte.", state: "unavailable" }
+        }
+        if (product.unlock === "highscore-value" && !shopStore.hasUnlock("highscore-info")) {
+          return { message: "Finde oder kaufe zuerst das Highscore-Schild.", state: "unavailable" }
+        }
+        break
+      case "tool": {
+        const owned = product.tool === "magnifier"
+          ? magnifierStore.isCollected()
+          : product.tool === "flashlight"
+            ? flashlightStore.isCollected()
+            : explorationStore.isToolCollected(product.tool)
+        if (owned) return { message: "Dieses Werkzeug ist bereits im Inventar.", state: "owned" }
+        break
+      }
+      case "puzzle-piece":
+        if (puzzleStore.isPieceCollected(product.color, product.number)) {
+          return { message: "Dieses Puzzleteil ist bereits im Inventar.", state: "owned" }
+        }
+        if (!puzzleStore.canCollectPiece(product.color, product.number)) {
+          return {
+            message: "Das Puzzleteil gehört zu keinem gültig konfigurierten Puzzletor.",
+            state: "unavailable",
+          }
+        }
+        break
+    }
+    return null
+  }
+
+  const checkShopOffer = (
     purchaseId: string,
     offer: ShopOffer,
+    host: HTMLElement,
   ): ShopAvailability => {
-    if (shopStore.isPurchased(purchaseId)) {
-      return {
-        message: "Dieses Angebot wurde bereits gekauft.",
-        state: "purchased",
-      }
+    const count = shopStore.purchaseCount(purchaseId)
+    if (offer.limit !== "unlimited" && count >= offer.limit) {
+      return offer.limit === 1
+        ? { message: "Dieses Angebot wurde bereits gekauft.", state: "purchased" }
+        : { message: "Der Bestand dieses Angebots ist aufgebraucht.", state: "sold-out" }
     }
-    if (offer.product.kind === "atlas" && shopStore.hasUnlock("atlas")) {
-      return {
-        message: "Die Atlaskarte ist bereits im Inventar.",
-        state: "owned",
-      }
+    const reward = offer.product.kind === "food" ? offer.product.reward : offer.product
+    if (reward.kind === "puzzle-piece") {
+      const problem = puzzleShopOfferProblem(host, reward.color, reward.number)
+      if (problem) return { message: problem, state: "unavailable" }
     }
-    if (
-      offer.product.kind === "collar" &&
-      catStore.isCollarUnlocked(offer.product.color)
-    ) {
-      return {
-        message: "Dieses Katzenhalsband ist bereits freigeschaltet.",
-        state: "owned",
-      }
-    }
-    if (
-      offer.product.kind === "unlock" &&
-      shopStore.hasEffectiveUnlock(offer.product.unlock)
-    ) {
-      const axeTier = axeTierForUnlock(offer.product.unlock)
-      return {
-        message: axeTier
-          ? "Diese oder eine bessere Axtstufe ist bereits freigeschaltet."
-          : offer.product.unlock === "highscore-info"
-            ? "Das Highscore-Schild ist bereits freigeschaltet."
-            : offer.product.unlock === "highscore-value"
-              ? "Der Highscorewert ist bereits freigeschaltet."
-              : "Dieser Atlas-Perk ist bereits freigeschaltet.",
-        state: "owned",
-      }
-    }
-    if (
-      offer.product.kind === "unlock" &&
-      (offer.product.unlock === "atlas-course-counts" ||
-        offer.product.unlock === "atlas-slide-info") &&
-      !shopStore.hasUnlock("atlas")
-    ) {
-      return {
-        message: "Kaufe zuerst die Atlaskarte.",
-        state: "unavailable",
-      }
-    }
-    if (
-      offer.product.kind === "unlock" &&
-      offer.product.unlock === "highscore-value" &&
-      !shopStore.hasUnlock("highscore-info")
-    ) {
-      return {
-        message: "Finde oder kaufe zuerst das Highscore-Schild.",
-        state: "unavailable",
-      }
+
+    const problem = rewardProblem(reward)
+    if (problem) {
+      return offer.product.kind === "food"
+        ? { message: `Futterbelohnung: ${problem.message}`, state: problem.state }
+        : problem
     }
     const resources = resourceStore.state()
     if (!resources) {
@@ -629,120 +658,57 @@ function boot(courseMarkdown: string | null): void {
         state: "unavailable",
       }
     }
-    if (
-      (offer.price.energy > 0 ||
-        (offer.product.kind === "resource" &&
-          offer.product.resource === "energy")) &&
-      resources.energy === null
-    ) {
+    if ((offer.price.energy > 0 || (reward.kind === "resource" && reward.resource === "energy")) &&
+        resources.energy === null) {
       return {
         message: "Dieses Angebot benötigt den Energiebestand von @Ressourcen(...).",
         state: "unavailable",
       }
     }
-    if (offer.product.kind === "tool") {
-      const owned =
-        offer.product.tool === "magnifier"
-          ? magnifierStore.isCollected()
-          : offer.product.tool === "flashlight"
-            ? flashlightStore.isCollected()
-            : explorationStore.isToolCollected(offer.product.tool)
-      if (owned) {
-        return {
-          message: "Dieses Werkzeug ist bereits im Inventar.",
-          state: "owned",
-        }
-      }
-    }
-    if (offer.product.kind === "puzzle-piece") {
-      if (
-        puzzleStore.isPieceCollected(
-          offer.product.color,
-          offer.product.number,
-        )
-      ) {
-        return {
-          message: "Dieses Puzzleteil ist bereits im Inventar.",
-          state: "owned",
-        }
-      }
-      if (
-        !puzzleStore.canCollectPiece(
-          offer.product.color,
-          offer.product.number,
-        )
-      ) {
-        return {
-          message: "Das Puzzleteil gehört zu keinem gültig konfigurierten Puzzletor.",
-          state: "unavailable",
-        }
-      }
-    }
     if (!resourceStore.canAfford(offer.price)) {
-      return {
-        message: "Für dieses Angebot fehlen Ressourcen.",
-        state: "insufficient",
-      }
+      return { message: "Für dieses Angebot fehlen Ressourcen.", state: "insufficient" }
     }
     return { message: "Angebot kaufen.", state: "available" }
   }
 
-  const buyShopOffer = (
+  const shopAvailability = (
     purchaseId: string,
     offer: ShopOffer,
-  ): ShopPurchaseResult => {
-    const availability = shopAvailability(purchaseId, offer)
-    if (availability.state !== "available") {
-      return { message: availability.message, ok: false }
-    }
+    host: HTMLElement,
+  ): ShopAvailability => ({
+    ...checkShopOffer(purchaseId, offer, host),
+    remaining: typeof offer.limit === "number" && offer.limit > 1
+      ? Math.max(0, offer.limit - shopStore.purchaseCount(purchaseId))
+      : undefined,
+  })
 
-    const product = offer.product
-    let granted = false
-    if (product.kind === "resource") {
-      granted = resourceStore.exchange(offer.price, {
-        [product.resource]: product.amount,
-      })
-    } else if (resourceStore.exchange(offer.price)) {
-      granted =
-        product.kind === "perk"
-          ? true
-          : product.kind === "collar"
-            ? catStore.collectCollar(product.color)
-          : product.kind === "atlas" || product.kind === "unlock"
-            ? true
-          : product.kind === "puzzle-piece"
-            ? puzzleStore.collectPiece(product.color, product.number)
-            : product.tool === "magnifier"
-              ? magnifierStore.collect()
-              : product.tool === "flashlight"
-                ? flashlightStore.collect()
-                : explorationStore.collectTool(product.tool)
+  const shopGrant = (product: ShopReward): ShopGrant | undefined => {
+    if (product.kind === "perk") return product
+    if (product.kind === "atlas" || product.kind === "unlock") {
+      return { kind: "unlock", unlock: product.unlock }
     }
+    return undefined
+  }
 
-    if (!granted) {
-      return {
-        message: "Der Kauf konnte nicht abgeschlossen werden.",
-        ok: false,
-      }
+  const deliverInventoryReward = (product: ShopReward, deliveryId: string): boolean => {
+    switch (product.kind) {
+      case "tool":
+        if (product.tool === "magnifier") return magnifierStore.collect()
+        if (product.tool === "flashlight") return flashlightStore.collect()
+        return explorationStore.collectTool(product.tool)
+      case "collar": return catStore.collectCollar(product.color)
+      case "cat": return catStore.collect(product.variant)
+      case "puzzle-piece": return puzzleStore.collectPiece(product.color, product.number)
+      case "key": return keyInventoryStore.collectKey(deliveryId, product.color)
+      default: return true
     }
-    const recorded = shopStore.recordPurchase(
-      purchaseId,
-      product.kind === "perk"
-        ? { kind: "perk", perk: product.perk, percent: product.percent }
-        : product.kind === "collar"
-          ? { kind: "collar", color: product.color }
-        : product.kind === "atlas" || product.kind === "unlock"
-          ? { kind: "unlock", unlock: product.unlock }
-          : undefined,
-    )
-    if (!recorded) {
-      return { message: "Der Kauf war bereits verbucht.", ok: false }
-    }
+  }
 
+  const refreshShopDelivery = (product: ShopOffer["product"]): void => {
     const resources = resourceStore.state()
-    if (resources) {
-      renderResources(resources.gold, resources.diamonds, resources.energy)
-    }
+    if (resources) renderResources(resources.gold, resources.diamonds, resources.energy)
+    if (product.kind === "key") renderKeyInventory(keyInventoryStore.state().keys)
+    refreshCatFoodInventory()
     refreshMagnifier()
     refreshFlashlight()
     refreshExploration()
@@ -753,26 +719,134 @@ function boot(courseMarkdown: string | null): void {
     refreshHighscoreInfo()
     refreshBonusPickups()
     refreshLootIf()
-    refreshShops()
-    const message =
-      product.kind === "atlas"
-        ? "Atlaskarte gekauft und ins Inventar gelegt."
-        : product.kind === "collar"
-          ? `${catCollarLabel(product.color)} gekauft und der Pixelkatze angelegt.`
-        : product.kind === "unlock"
-          ? axeTierForUnlock(product.unlock)
-            ? `${AXE_TIER_DETAILS[axeTierForUnlock(product.unlock)!].label} gekauft und freigeschaltet.`
-            : product.unlock === "highscore-info"
-              ? "Highscore-Schild gekauft und freigeschaltet."
-              : product.unlock === "highscore-value"
-                ? "Highscorewert gekauft und freigeschaltet."
-                : "Atlas-Perk gekauft und freigeschaltet."
-          : product.kind === "perk"
-        ? `Perk gekauft: +${product.percent} %.`
-        : "Gekauft und sofort ins Inventar übernommen."
+  }
+
+  const buyShopOffer = (
+    purchaseId: string,
+    offer: ShopOffer,
+    host: HTMLElement,
+  ): ShopPurchaseResult => {
+    const availability = checkShopOffer(purchaseId, offer, host)
+    if (availability.state !== "available") {
+      return { message: availability.message, ok: false }
+    }
+
+    const { product } = offer
+    const deliveryId = `${purchaseId}:${shopStore.purchaseCount(purchaseId) + 1}`
+    const credit = product.kind === "resource" ? { [product.resource]: product.amount } : {}
+    const result = commitShopTransaction(() =>
+      resourceStore.exchange(offer.price, credit, () =>
+        shopStore.recordPurchase(
+          purchaseId,
+          product.kind === "food" ? undefined : shopGrant(product),
+          {
+            limit: offer.limit,
+            deliver: () => product.kind === "food"
+              ? catFoodStore.collect("shop-food:" + deliveryId, product.rewardSource, offer.price)
+              : deliverInventoryReward(product, "shop-key:" + deliveryId),
+          },
+        ),
+      ),
+    )
+    if (result !== "committed") {
+      return {
+        message: result === "storage-error"
+          ? "Der Kauf wurde abgebrochen, weil der Browser den Spielstand nicht speichern konnte."
+          : "Der Kauf konnte nicht abgeschlossen werden.",
+        ok: false,
+      }
+    }
+
+    refreshShopDelivery(product)
+    const message = `Gekauft: ${shopProductText(product).title}.`
     announceResource(message)
     return { message, ok: true }
   }
+
+  const foodReward = (foodId: string): ShopReward | null => {
+    const source = catFoodStore.reward(foodId)
+    return source ? parseShopReward(source).product : null
+  }
+
+  const feedPortion = (foodId: string): boolean => {
+    if (!foodId.startsWith("shop-food:")) return catFoodStore.feed(foodId)
+    const reward = foodReward(foodId)
+    if (!reward) return false
+    const problem = rewardProblem(reward)
+    if (problem) {
+      announceResource(problem.message)
+      return false
+    }
+
+    const grant = shopGrant(reward)
+    const result = commitShopTransaction(() => reward.kind === "resource"
+      ? resourceStore.exchange({}, { [reward.resource]: reward.amount }, () => catFoodStore.feed(foodId))
+      : catFoodStore.feed(foodId, () => grant
+        ? shopStore.recordPurchase("food-reward:" + foodId, grant)
+        : deliverInventoryReward(reward, "food-key:" + foodId),
+      ),
+    )
+    if (result !== "committed") {
+      announceResource(result === "storage-error"
+        ? "Die Portion bleibt im Inventar, weil der Browser den Spielstand nicht speichern konnte."
+        : "Die Futterbelohnung konnte nicht ausgegeben werden.",
+      )
+      return false
+    }
+    refreshShopDelivery(reward)
+    refreshShops()
+    return true
+  }
+
+  const foodReturnOption = (foodId: string) => {
+    const reward = foodReward(foodId)
+    if (!reward || rewardProblem(reward)?.state !== "owned") return undefined
+    const price = catFoodStore.purchasePrice(foodId)
+    if (!price) {
+      return { label: "Portion entfernen", detail: "Für diese Portion ist kein Kaufpreis gespeichert." }
+    }
+    const refund = (["gold", "diamonds", "energy"] as const)
+      .filter((resource) => price[resource] > 0)
+      .map((resource) => shopProductText({ kind: "resource", resource, amount: price[resource] }).title)
+    return { label: "Zurückgeben", detail: `Erstattung: ${refund.join(" + ")}.` }
+  }
+
+  const returnFood = (foodId: string): boolean => {
+    if (!foodReturnOption(foodId)) return false
+    const price = catFoodStore.purchasePrice(foodId)
+    const result = commitShopTransaction(() => price
+      ? resourceStore.exchange({}, price, () => catFoodStore.returnPortion(foodId))
+      : catFoodStore.returnPortion(foodId),
+    )
+    if (result !== "committed") {
+      announceResource(result === "storage-error"
+        ? "Die Portion bleibt im Inventar, weil der Browser den Spielstand nicht speichern konnte."
+        : "Die Portion konnte nicht zurückgegeben werden. Prüfe den Ressourcenbestand.",
+      )
+      return false
+    }
+    const resources = resourceStore.state()
+    if (resources) renderResources(resources.gold, resources.diamonds, resources.energy)
+    refreshLootIf()
+    refreshShops()
+    announceResource(price ? "Portion zurückgegeben und Kaufpreis erstattet." : "Portion entfernt.")
+    return true
+  }
+
+  installCatFood({
+    availableIds: () => catFoodStore.availableIds(),
+    collect: (foodId) => catFoodStore.collect(foodId),
+    feed: feedPortion,
+    isCatCollected: () => catStore.isCollected(),
+    isCollected: (foodId) => catFoodStore.isCollected(foodId),
+    isFed: (foodId) => catFoodStore.isFed(foodId),
+    returnOption: foodReturnOption,
+    returnPortion: returnFood,
+    rewardLabel: (foodId) => {
+      const reward = foodReward(foodId)
+      return reward ? shopProductText(reward).title : undefined
+    },
+  })
 
   installAtlas({
     achievements: () => achievements.progress(),
@@ -804,6 +878,7 @@ function boot(courseMarkdown: string | null): void {
       refreshLootIf()
       refreshShops()
       refreshBonusPickups()
+      refreshCatFoodInventory()
       notifyCatItemFound()
       return true
     },

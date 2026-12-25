@@ -133,6 +133,116 @@ test("scannt Inline-Aufrufe eindeutig und fail-closed", () => {
   assert.equal(catalog.pieces[0].valid, false)
 })
 
+test("verwendet Shopangebote vor dem Tor als alternative oder alleinige Bezugsquelle", () => {
+  const catalog = buildPuzzleCatalog(parseCoursePuzzleDeclarations(markdown(
+    "# Start",
+    "@Ressourcen(4, 0)",
+    "@Shop(puzzleteil-blau-1=1gold; puzzleteil-blau-2=1gold; futter-puzzleteil-blau-3=1gold)",
+    "@Puzzleteil(blau; 2)",
+    "@Puzzletor(blau; [[1;2;3]])",
+    "@Shop(puzzleteil-blau-1=1gold)",
+  )))
+  assert.deepEqual(catalog.errors, [])
+  assert.equal(catalog.gates[0].valid, true)
+  assert.deepEqual(catalog.pieces.map(({ number, shopOnly }) => [number, !!shopOnly]), [
+    [1, true], [3, true], [2, false],
+  ])
+})
+
+test("prüft Preis, Quellposition und Farbe für Shop-Puzzleteile", () => {
+  const catalog = buildPuzzleCatalog(parseCoursePuzzleDeclarations(markdown(
+    "# Start",
+    "<!-- @Shop(puzzleteil-blau-1=1gold) -->",
+    "`@Shop(puzzleteil-blau-1=1gold)`",
+    "@Shop(puzzleteil-blau-1=0gold; puzzleteil-gruen-2=1gold)",
+    "@Puzzletor(blau; [[1;2]])",
+    "@Shop(puzzleteil-blau-2=1gold)",
+  )))
+  assert.equal(catalog.gates[0].valid, false)
+  assert.match(catalog.gates[0].errors.join(" "), /Puzzleteil 1 fehlt/u)
+  assert.match(catalog.gates[0].errors.join(" "), /Puzzleteil 2 wird erst hinter/u)
+})
+
+test("erkennt Shops hinter der eigenen Freigabe und Energiepreise ohne Energiebestand", () => {
+  const catalog = buildPuzzleCatalog(parseCoursePuzzleDeclarations(markdown(
+    "# Start",
+    "@Ressourcen(6, 2)",
+    "@lootif(Puzzletor: rot; spawn)",
+    "@Shop(puzzleteil-rot-1=1gold)",
+    "@Endelootif",
+    "@Shop(puzzleteil-gelb-1=1energie; puzzleteil-blau-1=1energie; puzzleteil-blau-1=1gold)",
+    "@Puzzletor(rot; [[1]])",
+    "@Puzzletor(gelb; [[1]])",
+    "@Puzzletor(blau; [[1]])",
+  )))
+  const [red, yellow, blue] = catalog.gates
+  assert.equal(red.valid, false)
+  assert.match(red.errors.join(" "), /rot.*Puzzleteil 1.*eigenen Tors.*Zeile 4, Angebot 1/u)
+  assert.equal(yellow.valid, false)
+  assert.match(yellow.errors.join(" "), /gelb.*Puzzleteil 1.*keinen Energiebestand.*Zeile 6, Angebot 1/u)
+  assert.equal(blue.valid, true)
+  assert.deepEqual(catalog.warnings, [])
+})
+
+test("vergleicht kombinierte Preise mehrerer Teile mit Startbestand und Truhen", () => {
+  const course = (chest) => buildPuzzleCatalog(parseCoursePuzzleDeclarations(markdown(
+    "# Start",
+    "@Ressourcen(3, 1)",
+    "@Shop(puzzleteil-braun-1=2gold+1diamant; puzzleteil-braun-2=2gold)",
+    chest,
+    "@Puzzletor(braun; [[1;2]])",
+  )))
+  const insufficient = course("")
+  assert.equal(insufficient.gates[0].valid, false)
+  assert.match(insufficient.gates[0].errors.join(" "), /Puzzleteil 1.*Puzzleteil 2.*reichen zusammen nicht/u)
+  const sufficient = course("@Schatztruhe(1)")
+  assert.equal(sufficient.gates[0].valid, true)
+  assert.deepEqual(sufficient.warnings, [])
+})
+
+test("verrechnet notwendige Käufe an früheren Kurstoren", () => {
+  const catalog = buildPuzzleCatalog(parseCoursePuzzleDeclarations(markdown(
+    "# Start",
+    "@Ressourcen(3, 1)",
+    "@Shop(puzzleteil-rot-1=2gold; puzzleteil-blau-1=2gold)",
+    "@Puzzletor(rot; [[1]])",
+    "# Zweites Tor",
+    "@Puzzletor(blau; [[1]])",
+  )))
+  assert.equal(catalog.gates[0].valid, true)
+  assert.match(catalog.gates[1].errors.join(" "), /Puzzleteil 1.*reichen zusammen nicht/u)
+})
+
+test("meldet bedingte Einnahmen und Quiz-Ausgaben als Autorenhinweise", () => {
+  const catalog = buildPuzzleCatalog(parseCoursePuzzleDeclarations(markdown(
+    "# Start",
+    "@Ressourcen(1, 0)",
+    "Frage: [[Ja]]",
+    "@lootif(Puzzletor: blau; spawn)",
+    "@Schatztruhe(4)",
+    "@Endelootif",
+    "@Shop(puzzleteil-gruen-1=2gold; puzzleteil-blau-1=1gold)",
+    "@Puzzletor(gruen; [[1]])",
+    "@Puzzletor(blau; [[1]])",
+  )))
+  assert.equal(catalog.gates[0].valid, true)
+  assert.equal(catalog.gates[1].valid, true)
+  assert.match(catalog.warnings[0], /gruen.*Puzzleteil 1.*Zeile 7.*erst im Spiel/u)
+  assert.match(catalog.warnings[1], /blau.*Puzzleteil 1.*Zeile 7/u)
+})
+
+test("behandelt verdeckte Truhen als mögliche Laufzeiteinnahmen", () => {
+  const catalog = buildPuzzleCatalog(parseCoursePuzzleDeclarations(markdown(
+    "# Start",
+    "@Ressourcen(1, 0)",
+    "@Unsichtbar(`@Schatztruhe(4)`)",
+    "@Shop(puzzleteil-blau-1=3gold)",
+    "@Puzzletor(blau; [[1]])",
+  )))
+  assert.equal(catalog.gates[0].valid, true)
+  assert.match(catalog.warnings[0], /blau.*Puzzleteil 1.*erst im Spiel/u)
+})
+
 test("schließt fehlende, doppelte, verwaiste und zu späte Teile aus", () => {
   const cases = [
     ["fehlend", ["@Puzzleteil(rot; 1)", "@Puzzletor(rot; [[1;2]])"]],

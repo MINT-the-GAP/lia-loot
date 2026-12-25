@@ -1,10 +1,11 @@
 import { liaCourseIdentity } from "./course-identity.ts"
+import { readShopState, writeShopState } from "./shop-transaction.ts"
 import {
   axeTierForUnlock,
   axeTierRank,
   type AxeTier,
 } from "./axe.ts"
-import type { ShopPerkKind, ShopUnlockKind } from "./shop-options.ts"
+import type { ShopLimit, ShopPerkKind, ShopUnlockKind } from "./shop-options.ts"
 import {
   isCatCollarColor,
   type CatCollarColor,
@@ -33,16 +34,16 @@ export type ShopGrant =
   | { kind: "collar"; color: CatCollarColor }
 
 export interface ShopState {
-  version: 1
-  purchased: string[]
+  version: 2
+  purchaseCounts: Record<string, number>
   perks: Record<ShopPerkKind, number>
   unlocks: Record<ShopUnlockKind, boolean>
 }
 
 function emptyState(): ShopState {
   return {
-    version: 1,
-    purchased: [],
+    version: 2,
+    purchaseCounts: Object.create(null),
     perks: {
       "energy-chest": 0,
       "flashlight-radius": 0,
@@ -63,8 +64,8 @@ function emptyState(): ShopState {
 
 function cloneState(state: ShopState): ShopState {
   return {
-    version: 1,
-    purchased: [...state.purchased],
+    version: 2,
+    purchaseCounts: { ...state.purchaseCounts },
     perks: { ...state.perks },
     unlocks: { ...state.unlocks },
   }
@@ -78,17 +79,30 @@ function normalizeState(value: unknown): ShopState | null {
   if (!value || typeof value !== "object") return null
   const state = value as Record<string, unknown>
   if (
-    state.version !== 1 ||
-    !Array.isArray(state.purchased) ||
-    !state.purchased.every(
-      (id) => typeof id === "string" && id.trim().length > 0 && id.length <= 512,
-    ) ||
-    new Set(state.purchased).size !== state.purchased.length ||
+    (state.version !== 1 && state.version !== 2) ||
     !state.perks ||
     typeof state.perks !== "object" ||
     Array.isArray(state.perks)
   ) {
     return null
+  }
+  let entries: Array<[string, unknown]>
+  if (state.version === 1) {
+    if (!Array.isArray(state.purchased) || !state.purchased.every(
+      (id): id is string => typeof id === "string",
+    )) return null
+    entries = state.purchased.map((id) => [id, 1])
+  } else {
+    if (!state.purchaseCounts || typeof state.purchaseCounts !== "object" ||
+        Array.isArray(state.purchaseCounts)) return null
+    entries = Object.entries(state.purchaseCounts)
+  }
+  const purchaseCounts: Record<string, number> = Object.create(null)
+  for (const [rawId, count] of entries) {
+    const id = rawId.trim()
+    if (!id || id.length > 512 || id in purchaseCounts ||
+        typeof count !== "number" || !Number.isSafeInteger(count) || count < 1) return null
+    purchaseCounts[id] = count
   }
   const rawPerks = state.perks as Record<string, unknown>
   const defaults = emptyState()
@@ -113,8 +127,8 @@ function normalizeState(value: unknown): ShopState | null {
     }
   }
   return {
-    version: 1,
-    purchased: state.purchased.map((id) => String(id).trim()),
+    version: 2,
+    purchaseCounts,
     perks,
     unlocks,
   }
@@ -122,18 +136,10 @@ function normalizeState(value: unknown): ShopState | null {
 
 function loadState(): ShopState | null {
   try {
-    const raw = window.sessionStorage.getItem(storageKey())
+    const raw = readShopState(storageKey())
     return raw ? normalizeState(JSON.parse(raw)) : null
   } catch {
     return null
-  }
-}
-
-function saveState(state: ShopState): void {
-  try {
-    window.sessionStorage.setItem(storageKey(), JSON.stringify(state))
-  } catch {
-    // Shop progress continues in memory when browser storage is unavailable.
   }
 }
 
@@ -160,16 +166,24 @@ export function applyPercentageBonus(
 export class ShopStore {
   private current: ShopState = loadState() ?? emptyState()
 
+  purchaseCount(purchaseId: string): number {
+    return this.current.purchaseCounts[purchaseId.trim()] ?? 0
+  }
+
   isPurchased(purchaseId: string): boolean {
-    return this.current.purchased.includes(purchaseId.trim())
+    return this.purchaseCount(purchaseId) > 0
   }
 
   recordPurchase(
     purchaseId: string,
     grant?: ShopGrant,
+    options?: { limit: ShopLimit; deliver?: () => boolean },
   ): boolean {
     const id = purchaseId.trim()
-    if (!id || id.length > 512 || this.isPurchased(id)) return false
+    const limit = options?.limit ?? 1
+    const count = this.purchaseCount(id)
+    if (!id || id.length > 512 || !Number.isSafeInteger(count + 1) ||
+        (limit !== "unlimited" && (!Number.isSafeInteger(limit) || count >= limit))) return false
     if (
       grant?.kind === "perk" &&
       (!PERK_KINDS.includes(grant.perk) ||
@@ -184,13 +198,15 @@ export class ShopStore {
       (!UNLOCK_KINDS.includes(grant.unlock) || this.current.unlocks[grant.unlock])
     ) return false
     if (grant?.kind === "collar" && !isCatCollarColor(grant.color)) return false
-    this.current.purchased.push(id)
+    if (options?.deliver && !options.deliver()) return false
+    const next = cloneState(this.current)
+    next.purchaseCounts = Object.assign(Object.create(null), next.purchaseCounts, { [id]: count + 1 })
     if (grant?.kind === "perk") {
-      this.current.perks[grant.perk] += grant.percent
+      next.perks[grant.perk] += grant.percent
     } else if (grant?.kind === "unlock") {
-      this.current.unlocks[grant.unlock] = true
+      next.unlocks[grant.unlock] = true
     }
-    saveState(this.current)
+    writeShopState(storageKey(), next, () => { this.current = next })
     return true
   }
 

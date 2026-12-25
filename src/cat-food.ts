@@ -45,6 +45,11 @@ export interface CatFoodRenderingApi {
   render(foodId: string, send: LiaScriptCatFoodSend): void
 }
 
+interface FoodReturnOption {
+  label: string
+  detail: string
+}
+
 export interface CatFoodController {
   availableIds(): string[]
   collect(foodId: string): boolean
@@ -52,6 +57,9 @@ export interface CatFoodController {
   isCatCollected(): boolean
   isCollected(foodId: string): boolean
   isFed(foodId: string): boolean
+  rewardLabel?(foodId: string): string | undefined
+  returnOption?(foodId: string): FoodReturnOption | undefined
+  returnPortion?(foodId: string): boolean
 }
 
 interface RenderRequest {
@@ -565,7 +573,10 @@ function toggleFoodSubbar(event: MouseEvent): void {
   const willOpen = subbar.hidden
   subbar.hidden = !willOpen
   control.setAttribute("aria-expanded", String(willOpen))
-  if (willOpen) positionFoodSubbar()
+  if (willOpen) {
+    positionFoodSubbar()
+    if (event.detail === 0) subbar.querySelector<HTMLButtonElement>("button")?.focus()
+  }
 }
 
 function createFoodInventory(): HTMLElement {
@@ -611,9 +622,9 @@ function selectFood(event: MouseEvent): void {
   )
 }
 
-function createFoodControl(available: readonly string[]): HTMLButtonElement {
+function createFoodControl(available: readonly string[], useMenu: boolean): HTMLButtonElement {
   const button = document.createElement("button")
-  const singleFoodId = available.length === 1 ? available[0] : null
+  const singleFoodId = useMenu ? null : available[0]
   const active = activeFoodId !== null
   button.id = CONTROL_ID
   button.type = "button"
@@ -624,13 +635,11 @@ function createFoodControl(available: readonly string[]): HTMLButtonElement {
 
   if (singleFoodId) {
     button.dataset.lootCatFoodControl = singleFoodId
-    button.setAttribute(
-      "aria-label",
-      active ? "Katzenfutter deaktivieren" : "Katzenfutter aktivieren",
-    )
-    button.title = active
-      ? "Katzenfutter deaktivieren"
-      : "Katzenfutter aktivieren"
+    const reward = controller?.rewardLabel?.(singleFoodId)
+    const action = active ? "Katzenfutter deaktivieren" : "Katzenfutter aktivieren"
+    const label = reward ? `${action} · ${reward}` : action
+    button.setAttribute("aria-label", label)
+    button.title = label
     button.addEventListener("click", selectFood)
     return button
   }
@@ -652,13 +661,29 @@ function createFoodControl(available: readonly string[]): HTMLButtonElement {
   return button
 }
 
-function renderFoodSubbar(available: readonly string[]): void {
-  if (available.length <= 1) {
+function returnFood(event: MouseEvent): void {
+  event.stopPropagation()
+  const button = event.currentTarget
+  if (!(button instanceof HTMLButtonElement)) return
+  const foodId = button.dataset.lootCatFoodReturn
+  if (!foodId || !controller?.returnPortion?.(foodId)) return
+  renderFoodInventory()
+  const subbar = foodSubbar()
+  const next = subbar && !subbar.hidden ? subbar.querySelector<HTMLButtonElement>("button") : null
+  const focus = next ?? foodControlButton()
+  focus?.focus()
+}
+
+function renderFoodSubbar(
+  available: readonly string[],
+  returns: ReadonlyMap<string, FoodReturnOption>,
+): void {
+  if (available.length <= 1 && returns.size === 0) {
     foodSubbar()?.remove()
     return
   }
   const subbar = foodSubbar() ?? createFoodSubbar()
-  const signature = `${available.join(",")}|${activeFoodId ?? "-"}`
+  const signature = JSON.stringify([available, activeFoodId, [...returns]])
   if (subbar.dataset.lootCatFoodSignature === signature) {
     positionFoodSubbar()
     return
@@ -668,20 +693,28 @@ function renderFoodSubbar(available: readonly string[]): void {
     const active = foodId === activeFoodId
     button.type = "button"
     button.className = "loot-cat-food-choice"
-    button.dataset.lootCatFoodControl = foodId
-    button.setAttribute("aria-pressed", String(active))
-    button.setAttribute(
-      "aria-label",
-      `Katzenfutter ${index + 1} ${active ? "deaktivieren" : "aktivieren"}`,
-    )
-    button.title = active
-      ? "Katzenfutter deaktivieren"
-      : "Katzenfutter aktivieren"
-    button.appendChild(createCatFoodGraphic())
+    const reward = controller?.rewardLabel?.(foodId)
+    const returnOption = returns.get(foodId)
     const label = document.createElement("span")
-    label.textContent = `Futter ${index + 1}`
-    button.appendChild(label)
-    button.addEventListener("click", selectFood)
+    if (returnOption) {
+      button.dataset.lootCatFoodReturn = foodId
+      const title = reward ? `${returnOption.label} · ${reward}` : returnOption.label
+      button.setAttribute("aria-label", title)
+      button.setAttribute("aria-description", returnOption.detail)
+      button.title = `${title}. ${returnOption.detail}`
+      label.textContent = title
+      button.addEventListener("click", returnFood)
+    } else {
+      button.dataset.lootCatFoodControl = foodId
+      button.setAttribute("aria-pressed", String(active))
+      const action = `Katzenfutter ${index + 1} ${active ? "deaktivieren" : "aktivieren"}`
+      const accessibleLabel = reward ? `${action} · ${reward}` : action
+      button.setAttribute("aria-label", accessibleLabel)
+      button.title = reward ?? (active ? "Katzenfutter deaktivieren" : "Katzenfutter aktivieren")
+      label.textContent = reward ?? `Futter ${index + 1}`
+      button.addEventListener("click", selectFood)
+    }
+    button.append(createCatFoodGraphic(), label)
     return button
   })
   subbar.replaceChildren(...choices)
@@ -692,7 +725,12 @@ function renderFoodSubbar(available: readonly string[]): void {
 function renderFoodInventory(): void {
   if (!controller) return
   const available = controller.availableIds()
-  if (activeFoodId && !available.includes(activeFoodId)) activeFoodId = null
+  const returns = new Map<string, FoodReturnOption>()
+  for (const id of available) {
+    const option = controller.returnOption?.(id)
+    if (option) returns.set(id, option)
+  }
+  if (activeFoodId && (!available.includes(activeFoodId) || returns.has(activeFoodId))) activeFoodId = null
   document.documentElement.toggleAttribute(
     "data-loot-active-cat-food",
     activeFoodId !== null,
@@ -707,12 +745,14 @@ function renderFoodInventory(): void {
   }
 
   const inventory = foodInventory() ?? createFoodInventory()
-  const signature = `${available.join(",")}|${activeFoodId ?? "-"}`
+  const useMenu = available.length > 1 || returns.size > 0
+  const signature = JSON.stringify([available, activeFoodId, useMenu])
   if (inventory.dataset.lootCatFoodSignature !== signature) {
-    inventory.replaceChildren(createFoodControl(available))
+    inventory.replaceChildren(createFoodControl(available, useMenu))
     inventory.dataset.lootCatFoodSignature = signature
   }
-  renderFoodSubbar(available)
+  renderFoodSubbar(available, returns)
+  if (useMenu) foodControlButton()?.setAttribute("aria-expanded", String(!foodSubbar()?.hidden))
   activateFoodSelectorRuntime()
   refreshResourceBarVisibility()
 }
@@ -795,6 +835,10 @@ class LootCatFoodElement extends HTMLElement {
   attributeChangedCallback(): void {
     if (this.isConnected) syncFood(this)
   }
+}
+
+export function refreshCatFoodInventory(): void {
+  renderFoodInventory()
 }
 
 export function installCatFood(nextController: CatFoodController): void {

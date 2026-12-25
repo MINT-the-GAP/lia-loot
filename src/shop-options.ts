@@ -1,9 +1,10 @@
 import {
-  isKeyColorRequest,
+  KEY_COLORS,
   requestedKeyColor,
   type KeyColor,
 } from "./key-colors.ts"
 import type { AxeUpgradeUnlock } from "./axe.ts"
+import { extractCatVariantOptions, isCatVariant, type CatVariant } from "./cat-catalog.ts"
 import {
   requestedCatCollarColor,
   type CatCollarColor,
@@ -23,8 +24,10 @@ export type ShopUnlockKind =
   | "highscore-value"
   | AxeUpgradeUnlock
 
-export type ShopProduct =
-  | { kind: "tool"; tool: "shovel" | "watering-can" | "magnifier" | "flashlight" }
+export type ShopReward =
+  | { kind: "tool"; tool: "axe" | "shovel" | "watering-can" | "magnifier" | "flashlight" }
+  | { kind: "key"; color: KeyColor }
+  | { kind: "cat"; variant: CatVariant }
   | { kind: "puzzle-piece"; color: KeyColor; number: number }
   | { kind: "resource"; resource: ResourceKind; amount: number }
   | { kind: "perk"; perk: ShopPerkKind; percent: number }
@@ -35,10 +38,16 @@ export type ShopProduct =
       unlock: Exclude<ShopUnlockKind, "atlas">
     }
 
+export type ShopProduct =
+  | ShopReward
+  | { kind: "food"; reward: ShopReward; rewardSource: string }
+
 export type ShopPrice = Record<ResourceKind, number>
+export type ShopLimit = number | "unlimited"
 
 export interface ShopOffer {
   index: number
+  limit: ShopLimit
   product: ShopProduct
   price: ShopPrice
   source: string
@@ -49,7 +58,6 @@ export interface ParsedShopOptions {
   offers: ShopOffer[]
 }
 
-const MAX_OFFERS = 24
 const MAX_AMOUNT = 999_999
 const MAX_PERCENT = 500
 
@@ -57,9 +65,9 @@ function normalized(value: string): string {
   return value
     .normalize("NFKD")
     .replace(/[\u0300-\u036f]/g, "")
-    .replace(/ß/g, "ss")
     .trim()
     .toLocaleLowerCase("de-DE")
+    .replace(/ß/g, "ss")
 }
 
 function emptyPrice(): ShopPrice {
@@ -116,9 +124,19 @@ function positiveValue(
     : { error: `${label} muss eine positive ganze Zahl bis ${maximum} sein.`, value: 0 }
 }
 
-function parseProduct(raw: string): { error: string | null; product: ShopProduct | null } {
+function shopColor(request: string): KeyColor | null {
+  const token = request === "turkis" ? "tuerkis" : request === "grun" ? "gruen" : request
+  const color = requestedKeyColor(token)
+  return color && KEY_COLORS.includes(color) ? color : null
+}
+
+export function parseShopReward(raw: string): { error: string | null; product: ShopReward | null } {
   const token = normalized(raw).replace(/\s+/g, "-")
-  const tools: Readonly<Record<string, ShopProduct>> = {
+  const tools: Readonly<Record<string, ShopReward>> = {
+    axt: { kind: "tool", tool: "axe" },
+    steinaxt: { kind: "tool", tool: "axe" },
+    axe: { kind: "tool", tool: "axe" },
+    "stone-axe": { kind: "tool", tool: "axe" },
     schaufel: { kind: "tool", tool: "shovel" },
     shovel: { kind: "tool", tool: "shovel" },
     giesskanne: { kind: "tool", tool: "watering-can" },
@@ -129,7 +147,23 @@ function parseProduct(raw: string): { error: string | null; product: ShopProduct
     taschenlampe: { kind: "tool", tool: "flashlight" },
     flashlight: { kind: "tool", tool: "flashlight" },
   }
-  if (tools[token]) return { error: null, product: tools[token] }
+  if (Object.prototype.hasOwnProperty.call(tools, token)) return { error: null, product: tools[token] }
+
+  const key = token.match(/^(?:schluessel|schlussel|key)-(.+)$/u)
+  if (key) {
+    const color = shopColor(key[1])
+    return color
+      ? { error: null, product: { color, kind: "key" } }
+      : { error: `Unbekannte Schlüsselfarbe „${key[1]}“.`, product: null }
+  }
+
+  const cat = token.match(/^(?:katze|cat)-([\p{L}]+)$/u)
+  if (cat) {
+    const variant = extractCatVariantOptions([cat[1] === "gluckskatze" ? "glueckskatze" : cat[1]])
+    return variant.values.length === 0 && variant.errors.length === 0 && isCatVariant(variant.variant)
+      ? { error: null, product: { kind: "cat", variant: variant.variant } }
+      : { error: `Unbekannte Katzenvariante „${cat[1]}“.`, product: null }
+  }
 
   if (["atlaskarte", "atlas", "schriftrolle", "atlas-map"].includes(token)) {
     return { error: null, product: { kind: "atlas", unlock: "atlas" } }
@@ -200,11 +234,10 @@ function parseProduct(raw: string): { error: string | null; product: ShopProduct
     diamondaxe: "axe-diamond",
     "diamond-axe": "axe-diamond",
   }
-  const axeUpgrade = axeUpgrades[token]
-  if (axeUpgrade) {
+  if (Object.prototype.hasOwnProperty.call(axeUpgrades, token)) {
     return {
       error: null,
-      product: { kind: "unlock", unlock: axeUpgrade },
+      product: { kind: "unlock", unlock: axeUpgrades[token] },
     }
   }
 
@@ -221,16 +254,10 @@ function parseProduct(raw: string): { error: string | null; product: ShopProduct
 
   const puzzle = token.match(/^(?:puzzleteil|puzzle-piece)-([^-]+)-(\d+)$/u)
   if (puzzle) {
-    const colorRequest =
-      puzzle[1] === "turkis"
-        ? "tuerkis"
-        : puzzle[1] === "grun"
-          ? "gruen"
-          : puzzle[1]
-    const color = requestedKeyColor(colorRequest)
+    const color = shopColor(puzzle[1])
     const number = positiveValue(puzzle[2], "Die Puzzleteilnummer", 16)
-    if (!isKeyColorRequest(colorRequest) || !color) {
-      return { error: `Unbekannte Puzzleteilfarbe „${colorRequest}“.`, product: null }
+    if (!color) {
+      return { error: `Unbekannte Puzzleteilfarbe „${puzzle[1]}“.`, product: null }
     }
     if (number.error) return { error: number.error, product: null }
     return {
@@ -270,7 +297,31 @@ function parseProduct(raw: string): { error: string | null; product: ShopProduct
 export function parseShopProduct(
   raw: string,
 ): { error: string | null; product: ShopProduct | null } {
-  return parseProduct(raw)
+  const token = normalized(raw).replace(/\s+/g, "-")
+  const food = token.match(/^(?:futter|katzenfutter|cat-food)(?:-(.*))?$/u)
+  if (!food) return parseShopReward(raw)
+  const rewardSource = food[1]
+  if (!rewardSource) return { error: "Beim Katzenfutter fehlt die Belohnung.", product: null }
+  const reward = parseShopReward(rewardSource)
+  return reward.product
+    ? { error: null, product: { kind: "food", reward: reward.product, rewardSource } }
+    : { error: `Ungültige Futterbelohnung. ${reward.error}`, product: null }
+}
+
+function parseLimit(
+  raw: string | undefined,
+  product: ShopProduct,
+): { limit: ShopLimit; error: string | null } {
+  if (raw === undefined) return { limit: 1, error: null }
+  const value = /^limit\s*=\s*(\d+|unbegrenzt)$/u.exec(normalized(raw))?.[1]
+  const limit = value === "unbegrenzt" ? "unlimited" : Number(value)
+  if (limit !== "unlimited" && (!Number.isSafeInteger(limit) || limit < 1)) {
+    return { limit: 1, error: "Erwartet wird limit=N mit einer positiven ganzen Zahl oder limit=unbegrenzt." }
+  }
+  if (limit !== 1 && product.kind !== "resource" && product.kind !== "key" && product.kind !== "food") {
+    return { limit: 1, error: "Nur Ressourcen, Schlüssel und Futter können mehrfach gekauft werden." }
+  }
+  return { limit, error: null }
 }
 
 export function parseShopOptions(raw: string): ParsedShopOptions {
@@ -278,23 +329,25 @@ export function parseShopOptions(raw: string): ParsedShopOptions {
   const offers: ShopOffer[] = []
   const entries = raw.split(";").map((entry) => entry.trim()).filter(Boolean)
 
-  if (entries.length > MAX_OFFERS) {
-    errors.push(`Ein Shop darf höchstens ${MAX_OFFERS} Angebote enthalten.`)
-  }
-
-  entries.slice(0, MAX_OFFERS).forEach((source, index) => {
-    const separator = source.indexOf("=")
-    if (separator <= 0 || separator === source.length - 1) {
+  entries.forEach((source, index) => {
+    const [base, limitOption, ...extraOptions] = source.split("|")
+    const separator = base.indexOf("=")
+    if (separator <= 0 || separator === base.length - 1 || extraOptions.length > 0) {
       errors.push(`Angebot ${index + 1}: Erwartet wird artikel=preis.`)
       return
     }
-    const product = parseProduct(source.slice(0, separator))
-    const price = parsePrice(source.slice(separator + 1))
+    const product = parseShopProduct(base.slice(0, separator))
+    const price = parsePrice(base.slice(separator + 1))
     if (product.error || !product.product || price.error) {
       errors.push(`Angebot ${index + 1}: ${product.error ?? price.error}`)
       return
     }
-    offers.push({ index, price: price.price, product: product.product, source })
+    const { limit, error } = parseLimit(limitOption, product.product)
+    if (error) {
+      errors.push(`Angebot ${index + 1}: ${error}`)
+      return
+    }
+    offers.push({ index, limit, price: price.price, product: product.product, source })
   })
 
   if (offers.length === 0 && errors.length === 0) {

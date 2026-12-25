@@ -16,15 +16,19 @@ import {
   parseLockOptions,
   parseLockSpecification,
 } from "./lock-options.ts"
-import { parseLootIfOptions } from "./loot-if-options.ts"
+import { parseLootIfOptions, type LootIfOptions } from "./loot-if-options.ts"
+import { parseCourseQuizCounts } from "./quiz-catalog.ts"
 import { buildPuzzleCatalog } from "./puzzle-catalog.ts"
 import type {
   CoursePuzzleDiscovery,
+  CoursePuzzleEconomy,
   CoursePuzzleGateDeclaration,
   CoursePuzzlePieceDeclaration,
+  CoursePuzzleShopPiece,
 } from "./puzzle-declarations.ts"
 import { parsePuzzlePieceOptions } from "./puzzle-options.ts"
 import { parseResourceOptions } from "./resource-options.ts"
+import { parseShopOptions, type ShopOffer } from "./shop-options.ts"
 import { resolveSurfaceTarget } from "./surface-targets.ts"
 import { resolveTemplateTarget } from "./template-targets.ts"
 import type { ResourceKind } from "./types"
@@ -125,6 +129,7 @@ const SECRET_SLIDE_MACRO = /^\s*@Geheimfolie\s*$/
 const RESERVE_SLIDE_MACRO =
   /^\s*@Reservefolie(?:\s*\(\s*([^()\r\n]*)\s*\))?\s*$/iu
 const PUZZLE_PIECE_PREFIX = /@Puzzleteil(?![\p{L}\p{N}_])/giu
+const SHOP_PREFIX = /@Shop\s*\(/gu
 const PUZZLE_GATE_MACRO =
   /^\s*@Puzzletor(?:\s*\(\s*([^()\r\n]*)\s*\))?\s*$/iu
 const ACHIEVEMENTS_MACRO =
@@ -193,6 +198,8 @@ type CourseMarkdownListener = (markdown: string) => void
 export interface VisibleCourseLine {
   content: string
   rawContent: string
+  lineNumber: number
+  lootIfPuzzleColors: KeyColor[]
   lootIfCatalogEligible: boolean
   lootIfDepth: number
   revealDepth: number
@@ -201,7 +208,7 @@ export interface VisibleCourseLine {
 
 interface LootIfFrame {
   closed: boolean
-  valid: boolean
+  options: LootIfOptions | false
 }
 
 interface PendingVisibleCourseLine extends VisibleCourseLine {
@@ -255,13 +262,13 @@ function revealContainerKind(name: string): RevealContainerKind {
   return name.toLocaleLowerCase("de-DE") === "erdhaufen" ? "soil" : "plant"
 }
 
-function lootIfStartValidity(line: string): boolean | null {
+function lootIfStartOptions(line: string): LootIfOptions | false | null {
   const publicStart = LOOT_IF_START_MACRO.exec(line)
-  if (publicStart) return parseLootIfOptions(publicStart[1]).valid
+  if (publicStart) return parseLootIfOptions(publicStart[1])
   if (LOOT_IF_START_PREFIX.test(line)) return false
 
   const internalStart = INTERNAL_LOOT_IF_START_MACRO.exec(line)
-  if (internalStart) return parseLootIfOptions(internalStart[2]).valid
+  if (internalStart) return parseLootIfOptions(internalStart[2])
   return INTERNAL_LOOT_IF_START_PREFIX.test(line) ? false : null
 }
 
@@ -497,7 +504,7 @@ export function visibleCourseLines(markdown: string): VisibleCourseLine[] {
   const revealContainers: RevealContainerKind[] = []
   let lootIfFrames: LootIfFrame[] = []
 
-  for (const rawLine of markdown.split(/\r?\n/)) {
+  for (const [lineIndex, rawLine] of markdown.split(/\r?\n/).entries()) {
     const masked = maskHtmlComments(rawLine, inHtmlComment)
     inHtmlComment = masked.inComment
 
@@ -555,6 +562,10 @@ export function visibleCourseLines(markdown: string): VisibleCourseLine[] {
     lines.push({
       content: visibleLine,
       rawContent: rawLine,
+      lineNumber: lineIndex + 1,
+      lootIfPuzzleColors: lootIfFrames.flatMap(({ options }) =>
+        options && options.condition?.kind === "puzzle-gate-opened" ? [options.condition.color] : [],
+      ),
       lootIfCatalogEligible: true,
       lootIfDepth: lootIfFrames.length,
       lootIfFrames: [...lootIfFrames],
@@ -565,16 +576,16 @@ export function visibleCourseLines(markdown: string): VisibleCourseLine[] {
     if (openingReveal) {
       revealContainers.push(revealContainerKind(openingReveal[1]))
     }
-    const lootIfValid = lootIfStartValidity(visibleLine)
-    if (lootIfValid !== null) {
-      lootIfFrames.push({ closed: false, valid: lootIfValid })
+    const lootIfOptions = lootIfStartOptions(visibleLine)
+    if (lootIfOptions !== null) {
+      lootIfFrames.push({ closed: false, options: lootIfOptions })
     }
   }
 
   return lines.map(({ lootIfFrames: frames, ...line }) => ({
     ...line,
     lootIfCatalogEligible: frames.every(
-      (frame) => frame.closed && frame.valid,
+      (frame) => frame.closed && Boolean(frame.options && frame.options.valid),
     ),
   }))
 }
@@ -1600,33 +1611,29 @@ function nonnegativeNumberLiteral(raw: string): number | null {
   return Number.isFinite(value) && value >= 0 ? value : null
 }
 
+function courseResourceOptions(line: VisibleCourseLine): CourseResourceDeclaration | null {
+  const match = RESOURCE_MACRO.exec(line.content)
+  if (!match) return null
+  const args = match[1].split(",")
+  if (args.length < 2 || args.length > 5) return null
+  const gold = nonnegativeNumberLiteral(args[0])
+  const diamonds = nonnegativeNumberLiteral(args[1])
+  if (gold === null || diamonds === null) return null
+  try {
+    return { gold, diamonds, ...parseResourceOptions(args.slice(2)), section: line.section }
+  } catch {
+    return null
+  }
+}
+
 export function parseCourseResourceDeclaration(
   markdown: string,
 ): CourseResourceDeclaration | null {
   for (const line of visibleCourseLines(markdown)) {
     if (!line.lootIfCatalogEligible || line.lootIfDepth > 0) continue
-    const match = RESOURCE_MACRO.exec(line.content)
-    if (!match) continue
-
-    const args = match[1].split(",")
-    if (args.length < 2 || args.length > 5) continue
-    const gold = nonnegativeNumberLiteral(args[0])
-    const diamonds = nonnegativeNumberLiteral(args[1])
-    if (gold === null || diamonds === null) continue
-
-    try {
-      return {
-        gold,
-        diamonds,
-        ...parseResourceOptions(args.slice(2)),
-        section: line.section,
-      }
-    } catch {
-      // An invalid declaration must not prevent a later valid one from loading.
-      continue
-    }
+    const declaration = courseResourceOptions(line)
+    if (declaration) return declaration
   }
-
   return null
 }
 
@@ -1681,13 +1688,81 @@ export function parseCourseReserveSlideDeclarations(
   return declarations
 }
 
+function courseShopOffers(line: string): Array<{ offer: ShopOffer; start: number }> {
+  const offers: Array<{ offer: ShopOffer; start: number }> = []
+  const matcher = new RegExp(SHOP_PREFIX)
+  for (let match = matcher.exec(line); match; match = matcher.exec(line)) {
+    const start = match.index
+    if (line[start - 1] === "@" || line[start - 1] === "\\") continue
+    const closing = matchingParenthesis(line, matcher.lastIndex - 1)
+    if (closing === null) break
+    const options = line.slice(matcher.lastIndex, closing)
+    for (const offer of parseShopOptions(options).offers) offers.push({ offer, start })
+    matcher.lastIndex = closing + 1
+  }
+  return offers
+}
+
+const DYNAMIC_ECONOMY_MACRO =
+  /@(?:Futter|Geschenk|Kiste|Perk|Reservefolie|Geheimfolie|Portal|Einwegportal|Einbahnportal|Unsichtbar|Zauberstaub|Nebel|NebelStart|Erdhaufen\.inline|Pflanze\.inline|Blume\.inline|LootTruhe_|LootVersteckt_|LootRevealInline_|LootFutter_|LootGeschenk_|LootKiste_)(?![\p{L}\p{N}_])/iu
+
+function scanPuzzleEconomy(
+  markdown: string,
+  lines: VisibleCourseLine[],
+  shopsByLine: Map<number, Array<{ offer: ShopOffer; start: number }>>,
+): CoursePuzzleEconomy {
+  const economy: CoursePuzzleEconomy = {
+    configurations: [],
+    gains: [],
+    uncertainIncome: [],
+    optionalSpending: [],
+    quizSections: [...parseCourseQuizCounts(markdown.split(/\r?\n/u)
+      .map((line) => PUZZLE_GATE_MACRO.test(line) ? "" : line).join("\n")).keys()],
+    usesScripts: /<script\b|\.resources\s*\(/iu.test(markdown),
+  }
+
+  for (const [sourceOrder, line] of lines.entries()) {
+    if (!line.lootIfCatalogEligible) continue
+    const conditional = line.revealDepth > 0 || line.lootIfDepth > 0
+    const resource = courseResourceOptions(line)
+    if (resource) economy.configurations.push({ ...resource, conditional })
+    if (line.section < 0) continue
+
+    const position = { section: line.section, sourceOrder }
+    const chests = chestMacroOccurrences(line.content)
+    for (const { macro, placement } of chests) {
+      const amount = placement === "" ? 1 : /^\d+$/u.test(placement) ? Number(placement) : null
+      if (!conditional && amount !== null && Number.isSafeInteger(amount) && amount > 0) {
+        economy.gains.push({ ...position, resource: MACRO_REWARD[macro], amount })
+      } else {
+        economy.uncertainIncome.push(position)
+      }
+    }
+    const shops = shopsByLine.get(sourceOrder) ?? []
+    if (shops.some(({ offer }) => offer.product.kind === "resource" ||
+      (offer.product.kind === "food" && offer.product.reward.kind === "resource")) ||
+      DYNAMIC_ECONOMY_MACRO.test(line.content) ||
+      (chests.length === 0 && new RegExp(CHEST_MACRO_OCCURRENCE).test(line.content))) {
+      economy.uncertainIncome.push(position)
+    }
+    if (shops.some(({ offer }) => {
+      const product = offer.product.kind === "food" ? offer.product.reward : offer.product
+      return product.kind !== "puzzle-piece"
+    })) economy.optionalSpending.push(position)
+  }
+  return economy
+}
+
 export function parseCoursePuzzleDeclarations(
   markdown: string,
 ): CoursePuzzleDiscovery {
   const gates: CoursePuzzleGateDeclaration[] = []
   const pieces: CoursePuzzlePieceDeclaration[] = []
+  const shopPieces: CoursePuzzleShopPiece[] = []
+  const shopsByLine = new Map<number, Array<{ offer: ShopOffer; start: number }>>()
+  const lines = visibleCourseLines(markdown)
 
-  for (const [lineIndex, line] of visibleCourseLines(markdown).entries()) {
+  for (const [lineIndex, line] of lines.entries()) {
     if (!line.lootIfCatalogEligible || line.section < 0) continue
     const gated = line.revealDepth > 0 || line.lootIfDepth > 0
     for (const piece of puzzlePieceMacroOccurrences(line.content)) {
@@ -1695,11 +1770,24 @@ export function parseCoursePuzzleDeclarations(
         gated,
         options: piece.options,
         section: line.section,
-        sourceOrder: puzzleOccurrenceSourceOrder(
-          lineIndex,
-          piece.start,
-          line.content.length,
-        ),
+        sourceOrder: puzzleOccurrenceSourceOrder(lineIndex, piece.start, line.content.length),
+      })
+    }
+    const offers = courseShopOffers(line.content)
+    if (offers.length) shopsByLine.set(lineIndex, offers)
+    for (const { offer, start } of offers) {
+      const reward = offer.product.kind === "food" ? offer.product.reward : offer.product
+      if (reward.kind !== "puzzle-piece") continue
+      shopPieces.push({
+        color: reward.color,
+        number: reward.number,
+        section: line.section,
+        sourceOrder: puzzleOccurrenceSourceOrder(lineIndex, start, line.content.length),
+        line: line.lineNumber,
+        offer: offer.index + 1,
+        price: offer.price,
+        puzzlePrerequisites: line.lootIfPuzzleColors,
+        conditional: gated || offer.product.kind === "food",
       })
     }
     const gate = PUZZLE_GATE_MACRO.exec(line.content)
@@ -1713,7 +1801,9 @@ export function parseCoursePuzzleDeclarations(
     }
   }
 
-  return { gates, pieces }
+  return shopPieces.length
+    ? { gates, pieces, shopPieces, economy: scanPuzzleEconomy(markdown, lines, shopsByLine) }
+    : { gates, pieces }
 }
 
 export function parseCourseAchievementsDeclaration(markdown: string): boolean {

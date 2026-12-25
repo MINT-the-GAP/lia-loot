@@ -158,6 +158,7 @@ export class ResourceStore {
   exchange(
     cost: Partial<Record<ResourceKind, number>>,
     reward: Partial<Record<ResourceKind, number>> = {},
+    deliver?: () => boolean,
   ): boolean {
     const previous = this.state()
     const debit = resourceBundle(cost)
@@ -187,11 +188,12 @@ export class ResourceStore {
       return false
     }
 
-    this.current.gold = gold
-    this.current.diamonds = diamonds
-    this.current.energy = energy
-    saveResources(this.current)
-    this.notify(previous)
+    if (deliver && !deliver()) return false
+    const next = { ...this.current, gold, diamonds, energy }
+    saveResources(next, () => {
+      this.current = next
+      this.notify(previous)
+    })
     return true
   }
 

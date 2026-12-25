@@ -40,6 +40,22 @@ test("sammelt und verfüttert jede Portion genau einmal", () => {
   })
 })
 
+test("speichert die Belohnung jeder gekauften Portion und verbraucht sie erst bei Ausgabe", () => {
+  browserSession()
+  const id = "shop-food:shop:a:offer:4:1"
+  const first = new CatFoodStore()
+  assert.equal(first.collect(id, "energie-2"), true)
+  assert.equal(first.collect(id, "gold-3"), false)
+
+  const restored = new CatFoodStore()
+  assert.equal(restored.reward(id), "energie-2")
+  assert.equal(restored.feed(id, () => false), false)
+  assert.deepEqual(restored.availableIds(), [id])
+  assert.equal(restored.feed(id, () => true), true)
+  assert.deepEqual(new CatFoodStore().availableIds(), [])
+  assert.equal(new CatFoodStore().reward(id), undefined)
+})
+
 test("trennt Katzenfutter zwischen Kursen", () => {
   const data = browserSession("?course=one")
   const first = new CatFoodStore()

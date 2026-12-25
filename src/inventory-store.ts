@@ -36,9 +36,12 @@ export class KeyInventoryStore {
       return false
     }
 
-    this.current.keys[color] += 1
-    this.current.collectedKeys.push(normalizedId)
-    saveKeyInventory(this.current)
+    const next = {
+      ...this.current,
+      keys: { ...this.current.keys, [color]: this.current.keys[color] + 1 },
+      collectedKeys: [...this.current.collectedKeys, normalizedId],
+    }
+    saveKeyInventory(next, () => { this.current = next })
     return true
   }
 

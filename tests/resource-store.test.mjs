@@ -99,6 +99,23 @@ test("prüft und verbucht kombinierte Shoppreise atomar", () => {
   assert.deepEqual(store.state(), previous)
 })
 
+test("bucht beim Scheitern der Artikelausgabe weder Preis noch Gutschrift", () => {
+  browserSession()
+  const store = new ResourceStore()
+  store.configure(4, 3, 6)
+  const before = store.state()
+  let changes = 0
+  store.subscribe(() => { changes += 1 })
+
+  assert.equal(store.exchange({ gold: 2, diamonds: 1 }, { energy: 3 }, () => false), false)
+  assert.deepEqual(store.state(), before)
+  assert.equal(changes, 0)
+  assert.equal(store.exchange({ gold: 5 }, {}, () => assert.fail("Unbezahlbarer Kauf")), false)
+  assert.equal(store.exchange({ gold: 2, diamonds: 1 }, { energy: 3 }, () => true), true)
+  assert.equal(changes, 1)
+  assert.equal(store.state().energy, 9)
+})
+
 test("lehnt Energiepreise und Energieangebote ohne Energiebestand ab", () => {
   browserSession()
   const store = new ResourceStore()

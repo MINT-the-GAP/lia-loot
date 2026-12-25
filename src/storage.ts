@@ -10,6 +10,7 @@ import {
 } from "./cat-collar.ts"
 import { createEmptyKeyCounts, KEY_COLORS } from "./key-colors.ts"
 import { liaCourseIdentity } from "./course-identity.ts"
+import { readShopState, writeShopState } from "./shop-transaction.ts"
 import type {
   AchievementState,
   CatCompanionState,
@@ -21,6 +22,7 @@ import type {
   KeyInventoryState,
   MagnifierState,
   PuzzleState,
+  ResourceCounts,
   ResourceKind,
   ResourceState,
   WoodCrateState,
@@ -64,42 +66,36 @@ function migrateLegacyCourseStorage(
   window.sessionStorage.removeItem(legacyKey)
 }
 
-function courseStorageKey(prefix: string): string {
+function courseStorageKey(prefix: string, migrate = true): string {
   const targetKey = `${prefix}${encodeURIComponent(liaCourseIdentity())}`
-  migrateLegacyCourseStorage(prefix, targetKey)
+  if (migrate) migrateLegacyCourseStorage(prefix, targetKey)
   return targetKey
+}
+
+function loadCourseShopState(prefix: string): string | null {
+  const key = courseStorageKey(prefix, false)
+  const current = readShopState(key)
+  if (current !== null) return current
+
+  const legacyKey = legacyCourseStorageKey(prefix)
+  if (legacyKey === key) return null
+  const legacy = window.sessionStorage.getItem(legacyKey)
+  if (legacy === null) return null
+  try {
+    window.sessionStorage.setItem(key, legacy)
+    window.sessionStorage.removeItem(legacyKey)
+  } catch {
+    // The original save remains readable if the browser blocks migration.
+  }
+  return legacy
 }
 
 function storageKey(): string {
   return courseStorageKey(STORAGE_PREFIX)
 }
 
-function resourcesStorageKey(): string {
-  return courseStorageKey(RESOURCES_STORAGE_PREFIX)
-}
-
 function chestRewardsStorageKey(): string {
   return courseStorageKey(CHEST_REWARDS_STORAGE_PREFIX)
-}
-
-function keyInventoryStorageKey(): string {
-  return courseStorageKey(KEY_INVENTORY_STORAGE_PREFIX)
-}
-
-function magnifierStorageKey(): string {
-  return courseStorageKey(MAGNIFIER_STORAGE_PREFIX)
-}
-
-function flashlightStorageKey(): string {
-  return courseStorageKey(FLASHLIGHT_STORAGE_PREFIX)
-}
-
-function catCompanionStorageKey(): string {
-  return courseStorageKey(CAT_COMPANION_STORAGE_PREFIX)
-}
-
-function catFoodStorageKey(): string {
-  return courseStorageKey(CAT_FOOD_STORAGE_PREFIX)
 }
 
 function giftStorageKey(): string {
@@ -112,10 +108,6 @@ function woodCrateStorageKey(): string {
 
 function achievementsStorageKey(): string {
   return courseStorageKey(ACHIEVEMENTS_STORAGE_PREFIX)
-}
-
-function puzzleStorageKey(): string {
-  return courseStorageKey(PUZZLE_STORAGE_PREFIX)
 }
 
 function isState(value: unknown): value is HighscoreState {
@@ -242,7 +234,7 @@ function normalizeResourceState(value: unknown): ResourceState | null {
 
 export function loadResources(): ResourceState | null {
   try {
-    const raw = window.sessionStorage.getItem(resourcesStorageKey())
+    const raw = loadCourseShopState(RESOURCES_STORAGE_PREFIX)
     if (!raw) return null
     const value: unknown = JSON.parse(raw)
     return normalizeResourceState(value)
@@ -251,12 +243,8 @@ export function loadResources(): ResourceState | null {
   }
 }
 
-export function saveResources(state: ResourceState): void {
-  try {
-    window.sessionStorage.setItem(resourcesStorageKey(), JSON.stringify(state))
-  } catch {
-    // Resources still work in memory when browser storage is unavailable.
-  }
+export function saveResources(state: ResourceState, apply?: () => void): void {
+  writeShopState(courseStorageKey(RESOURCES_STORAGE_PREFIX, false), state, apply)
 }
 
 function normalizeChestRewardState(value: unknown): ChestRewardState | null {
@@ -388,7 +376,7 @@ function normalizeKeyInventoryState(value: unknown): KeyInventoryState | null {
 
 export function loadKeyInventory(): KeyInventoryState | null {
   try {
-    const raw = window.sessionStorage.getItem(keyInventoryStorageKey())
+    const raw = loadCourseShopState(KEY_INVENTORY_STORAGE_PREFIX)
     if (!raw) return null
     const value: unknown = JSON.parse(raw)
     return normalizeKeyInventoryState(value)
@@ -397,15 +385,8 @@ export function loadKeyInventory(): KeyInventoryState | null {
   }
 }
 
-export function saveKeyInventory(state: KeyInventoryState): void {
-  try {
-    window.sessionStorage.setItem(
-      keyInventoryStorageKey(),
-      JSON.stringify(state),
-    )
-  } catch {
-    // The key inventory still works in memory when browser storage is unavailable.
-  }
+export function saveKeyInventory(state: KeyInventoryState, apply?: () => void): void {
+  writeShopState(courseStorageKey(KEY_INVENTORY_STORAGE_PREFIX, false), state, apply)
 }
 
 function normalizePuzzleState(value: unknown): PuzzleState | null {
@@ -486,7 +467,7 @@ function normalizePuzzleState(value: unknown): PuzzleState | null {
 
 export function loadPuzzles(): PuzzleState | null {
   try {
-    const raw = window.sessionStorage.getItem(puzzleStorageKey())
+    const raw = loadCourseShopState(PUZZLE_STORAGE_PREFIX)
     if (!raw) return null
     return normalizePuzzleState(JSON.parse(raw))
   } catch {
@@ -494,12 +475,8 @@ export function loadPuzzles(): PuzzleState | null {
   }
 }
 
-export function savePuzzles(state: PuzzleState): void {
-  try {
-    window.sessionStorage.setItem(puzzleStorageKey(), JSON.stringify(state))
-  } catch {
-    // Puzzle progress still works in memory when browser storage is unavailable.
-  }
+export function savePuzzles(state: PuzzleState, apply?: () => void): void {
+  writeShopState(courseStorageKey(PUZZLE_STORAGE_PREFIX, false), state, apply)
 }
 
 function normalizeMagnifierState(value: unknown): MagnifierState | null {
@@ -519,7 +496,7 @@ function normalizeMagnifierState(value: unknown): MagnifierState | null {
 
 export function loadMagnifier(): MagnifierState | null {
   try {
-    const raw = window.sessionStorage.getItem(magnifierStorageKey())
+    const raw = loadCourseShopState(MAGNIFIER_STORAGE_PREFIX)
     if (!raw) return null
     const value: unknown = JSON.parse(raw)
     return normalizeMagnifierState(value)
@@ -528,15 +505,8 @@ export function loadMagnifier(): MagnifierState | null {
   }
 }
 
-export function saveMagnifier(state: MagnifierState): void {
-  try {
-    window.sessionStorage.setItem(
-      magnifierStorageKey(),
-      JSON.stringify(state),
-    )
-  } catch {
-    // The magnifier still works in memory when browser storage is unavailable.
-  }
+export function saveMagnifier(state: MagnifierState, apply?: () => void): void {
+  writeShopState(courseStorageKey(MAGNIFIER_STORAGE_PREFIX, false), state, apply)
 }
 
 function normalizeFlashlightState(value: unknown): FlashlightState | null {
@@ -548,7 +518,7 @@ function normalizeFlashlightState(value: unknown): FlashlightState | null {
 
 export function loadFlashlight(): FlashlightState | null {
   try {
-    const raw = window.sessionStorage.getItem(flashlightStorageKey())
+    const raw = loadCourseShopState(FLASHLIGHT_STORAGE_PREFIX)
     if (!raw) return null
     return normalizeFlashlightState(JSON.parse(raw))
   } catch {
@@ -556,15 +526,8 @@ export function loadFlashlight(): FlashlightState | null {
   }
 }
 
-export function saveFlashlight(state: FlashlightState): void {
-  try {
-    window.sessionStorage.setItem(
-      flashlightStorageKey(),
-      JSON.stringify(state),
-    )
-  } catch {
-    // The flashlight still works in memory when browser storage is unavailable.
-  }
+export function saveFlashlight(state: FlashlightState, apply?: () => void): void {
+  writeShopState(courseStorageKey(FLASHLIGHT_STORAGE_PREFIX, false), state, apply)
 }
 
 function normalizeCatCompanionState(
@@ -624,7 +587,7 @@ function normalizeCatCompanionState(
 
 export function loadCatCompanion(): CatCompanionState | null {
   try {
-    const raw = window.sessionStorage.getItem(catCompanionStorageKey())
+    const raw = loadCourseShopState(CAT_COMPANION_STORAGE_PREFIX)
     if (!raw) return null
     return normalizeCatCompanionState(JSON.parse(raw))
   } catch {
@@ -632,15 +595,8 @@ export function loadCatCompanion(): CatCompanionState | null {
   }
 }
 
-export function saveCatCompanion(state: CatCompanionState): void {
-  try {
-    window.sessionStorage.setItem(
-      catCompanionStorageKey(),
-      JSON.stringify(state),
-    )
-  } catch {
-    // The companion still works in memory when browser storage is unavailable.
-  }
+export function saveCatCompanion(state: CatCompanionState, apply?: () => void): void {
+  writeShopState(courseStorageKey(CAT_COMPANION_STORAGE_PREFIX, false), state, apply)
 }
 
 function normalizeCatFoodState(value: unknown): CatFoodState | null {
@@ -666,12 +622,39 @@ function normalizeCatFoodState(value: unknown): CatFoodState | null {
   ) {
     return null
   }
-  return { version: 1, collected, fed }
+  if (state.rewards === undefined) {
+    return state.purchasePrices === undefined ? { version: 1, collected, fed } : null
+  }
+  if (!state.rewards || typeof state.rewards !== "object" || Array.isArray(state.rewards)) {
+    return null
+  }
+  const unspent = new Set(collected)
+  for (const id of fed) unspent.delete(id)
+  const rewards = Object.entries(state.rewards)
+  if (rewards.some(([id, reward]) =>
+    !id.startsWith("shop-food:") || !unspent.has(id) ||
+    typeof reward !== "string" || reward.length === 0 || reward.length > 128,
+  )) return null
+  const normalized: CatFoodState = { version: 1, collected, fed, rewards: Object.fromEntries(rewards) }
+  if (state.purchasePrices === undefined) return normalized
+  if (!state.purchasePrices || typeof state.purchasePrices !== "object" || Array.isArray(state.purchasePrices)) {
+    return null
+  }
+  const prices = new Map<string, ResourceCounts>()
+  for (const [id, value] of Object.entries(state.purchasePrices)) {
+    if (!Object.prototype.hasOwnProperty.call(normalized.rewards, id) ||
+        !value || typeof value !== "object" || Array.isArray(value)) return null
+    const price = value as ResourceCounts
+    if (!RESOURCE_KINDS.every((kind) => Number.isSafeInteger(price[kind]) && price[kind] >= 0) ||
+        !RESOURCE_KINDS.some((kind) => price[kind] > 0)) return null
+    prices.set(id, { gold: price.gold, diamonds: price.diamonds, energy: price.energy })
+  }
+  return { ...normalized, purchasePrices: Object.fromEntries(prices) }
 }
 
 export function loadCatFood(): CatFoodState | null {
   try {
-    const raw = window.sessionStorage.getItem(catFoodStorageKey())
+    const raw = loadCourseShopState(CAT_FOOD_STORAGE_PREFIX)
     if (!raw) return null
     return normalizeCatFoodState(JSON.parse(raw))
   } catch {
@@ -679,12 +662,8 @@ export function loadCatFood(): CatFoodState | null {
   }
 }
 
-export function saveCatFood(state: CatFoodState): void {
-  try {
-    window.sessionStorage.setItem(catFoodStorageKey(), JSON.stringify(state))
-  } catch {
-    // Cat food still works in memory when browser storage is unavailable.
-  }
+export function saveCatFood(state: CatFoodState, apply?: () => void): void {
+  writeShopState(courseStorageKey(CAT_FOOD_STORAGE_PREFIX, false), state, apply)
 }
 
 function normalizeGiftState(value: unknown): GiftState | null {

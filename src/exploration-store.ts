@@ -1,4 +1,5 @@
 import { liaCourseIdentity } from "./course-identity.ts"
+import { readShopState, writeShopState } from "./shop-transaction.ts"
 import type { ConcealmentMode } from "./concealment.ts"
 import { TOOL_KINDS, type ToolKind } from "./exploration-options.ts"
 
@@ -105,7 +106,7 @@ function storageKey(): string {
 
 function loadState(): ExplorationState | null {
   try {
-    const raw = window.sessionStorage.getItem(storageKey())
+    const raw = readShopState(storageKey())
     if (!raw) return null
     const value: unknown = JSON.parse(raw)
     return normalizeState(value)
@@ -114,12 +115,8 @@ function loadState(): ExplorationState | null {
   }
 }
 
-function saveState(state: ExplorationState): void {
-  try {
-    window.sessionStorage.setItem(storageKey(), JSON.stringify(state))
-  } catch {
-    // Exploration continues in memory when browser storage is unavailable.
-  }
+function saveState(state: ExplorationState, apply?: () => void): void {
+  writeShopState(storageKey(), state, apply)
 }
 
 function normalizedId(value: string): string | null {
@@ -135,8 +132,8 @@ export class ExplorationStore {
     if (!isToolKind(kind) || this.current.collectedTools.includes(kind)) {
       return false
     }
-    this.current.collectedTools.push(kind)
-    saveState(this.current)
+    const next = { ...this.current, collectedTools: [...this.current.collectedTools, kind] }
+    saveState(next, () => { this.current = next })
     return true
   }
 

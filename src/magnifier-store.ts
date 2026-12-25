@@ -10,8 +10,8 @@ export class MagnifierStore {
 
   collect(): boolean {
     if (this.current.collected) return false
-    this.current = { version: 1, collected: true }
-    saveMagnifier(this.current)
+    const next = { version: 1, collected: true } as const
+    saveMagnifier(next, () => { this.current = next })
     return true
   }
 

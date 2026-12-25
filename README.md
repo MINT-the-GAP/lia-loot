@@ -478,8 +478,13 @@ kombinieren:
 @Shop(schaufel=3gold+1diamant; energie-5=2gold; diamanten-2=6energie)
 ```
 
-Ressourcenartikel tragen ihre Menge nach einem Bindestrich. Werkzeuge werden ohne
-Menge geschrieben. Folgende Artikelbezeichner sind verfügbar:
+Ressourcenartikel tragen ihre Menge pro Kauf nach einem Bindestrich. Ein
+Angebot kann mit `| limit=N` eine positive Anzahl möglicher Käufe oder mit
+`| limit=unbegrenzt` einen unbegrenzten Bestand erhalten. Das gilt für
+Ressourcen, Schlüssel und Futter. Ohne Zusatz lässt sich das Angebot einmal
+kaufen. Der Dialog zeigt bei begrenzten Mehrfachangeboten den Restbestand und
+danach „Ausverkauft“. Bei langen Angebotslisten kannst du im Shop scrollen.
+Fehlerhafte Einträge werden mit ihrer Angebotsnummer angezeigt.
 
 | Angebot | Wirkung |
 |:--|:--|
@@ -487,6 +492,7 @@ Menge geschrieben. Folgende Artikelbezeichner sind verfügbar:
 | `giesskanne` | legt die Gießkanne ins Inventar |
 | `lupe` | legt die Lupe ins Inventar |
 | `taschenlampe` | legt die Taschenlampe ins Inventar |
+| `axt` oder `steinaxt` | legt die Axt ins Inventar, mit der besten freigeschalteten Axtstufe |
 | `eisenaxt` | verbessert die Steinaxt auf vier Hiebe pro Frachtkiste |
 | `goldaxt` | verbessert die Axt auf zwei Hiebe pro Frachtkiste |
 | `diamantaxt` | verbessert die Axt auf einen Hieb pro Frachtkiste |
@@ -496,19 +502,52 @@ Menge geschrieben. Folgende Artikelbezeichner sind verfügbar:
 | `energie-N` | schreibt `N` Energiepunkte gut |
 | `gold-N` | schreibt `N` Goldmünzen gut |
 | `diamanten-N` | schreibt `N` Diamanten gut |
-| `puzzleteil-FARBE-NUMMER` | legt ein vorhandenes Teil eines gültigen Puzzletors ins Inventar |
+| `schluessel-FARBE` | legt einen an einem passenden Schloss verbrauchbaren Schlüssel ins Inventar |
+| `katze-VARIANTE` | schaltet eine Katzenvariante frei und wählt sie aus |
+| `futter-ARTIKEL` | legt eine Futterportion mit dem angegebenen Shopartikel als Belohnung ins Inventar |
+| `puzzleteil-FARBE-NUMMER` | legt ein Teil eines gültigen Puzzletors ins Inventar |
 | `atlas-kurszahlen` | schaltet in der Atlaskarte exakte Kurs- und Fortschrittszahlen frei |
 | `atlas-folieninfo` | schaltet „Auf dieser Folie sind noch …“ in der Atlaskarte frei |
 | `katzenhalsband-FARBE` | schaltet ein farbiges Halsband frei und legt es der Pixelkatze sofort an |
 
-Ein Puzzleteilangebot funktioniert nur, wenn Farbe und Nummer im Kurs zu einem
-gültig konfigurierten Puzzletor gehören. Beispiel:
+Als Schlüsselfarben stehen `rot`, `blau`, `gruen`, `gelb`, `lila`, `orange`,
+`magenta`, `weiss`, `schwarz`, `tuerkis`, `grau` und `braun` zur Verfügung.
+Katzenvarianten sind `orange`, `grau`, `schwarz`, `weiss`, `dreifarbig` und `nyan`.
+
+Ein gekauftes Puzzleteil muss zum Tor passen und vor ihm angeboten werden.
+Ein Puzzleteil im Shop kann einen Fund im Kurs ersetzen. Wenn beide Wege
+angeboten werden, erhältst du das Teil einmal. Auch die Belohnung einer
+gekauften Futterportion kann ein Puzzleteil sein.
+
+Der Puzzlekatalog prüft, ob der Shop vor dem eigenen Tor erreichbar ist und
+ob ein Energiepreis zu `@Ressourcen(...)` passt. Ein Shop, den `@lootif` erst
+beim Öffnen desselben Tors anzeigt, zählt nur als späteres Angebot. Für
+einfache Kursabschnitte prüft der Katalog, ob Startbestand und erreichbare
+Truhen für die benötigten Käufe zusammen reichen. Hängt der Weg von
+Freigabebedingungen, Quizaktionen, optionalen Ausgaben oder dynamischen
+Ressourcenquellen ab, steht ein Autorenhinweis mit Tor, Teil und
+Angebotsposition in der Browserkonsole.
+
+Katzenfutter gibt seine Belohnung beim Füttern der ausgewählten Katze frei.
+Dieser Shop verkauft eine Portion mit zwei Energiepunkten als Belohnung.
+`energie-5` liefert seine fünf Energiepunkte dagegen direkt beim Kauf.
+Als Futterbelohnung gilt ein Artikel aus der Tabelle oder ein Prozent-Perk.
+Fehlt vorübergehend eine Voraussetzung, bleibt die Portion bis zur
+Ausgabe im Inventar. Hast du eine einmalige Belohnung inzwischen auf
+anderem Weg erhalten, wähle in der Futterauswahl **Zurückgeben**.
+Du erhältst den ursprünglich gezahlten Betrag in denselben Ressourcen.
+Der Kauf zählt weiterhin für das Angebotslimit. Bei Altportionen ohne
+gespeicherten Kaufpreis steht **Portion entfernen** zur Verfügung.
 
 ```markdown
-@Shop(puzzleteil-rot-1=2gold)
+@Ressourcen(12, 4, 8)
+
+@Shop(steinaxt=2gold; schluessel-rot=1gold | limit=unbegrenzt; katze-nyan=2gold; futter-energie-2=1gold | limit=3; energie-5=2gold | limit=3)
 ```
 
+Diesen Shop kannst du direkt ausprobieren:
 
+@Shop(steinaxt=2gold; schluessel-rot=1gold | limit=unbegrenzt; katze-nyan=2gold; futter-energie-2=1gold | limit=3; energie-5=2gold | limit=3)
 
 Dauerhafte Verbesserungen werden ebenfalls als normale Angebote notiert. Die Zahl
 am Ende ist ein frei wählbarer positiver ganzzahliger Prozentwert von 1 bis 500:
@@ -541,13 +580,15 @@ für die gerade aktive Folie, welche dieser Funde noch offen sind. Beim Kauf set
 beide Perks eine bereits vorhandene Atlaskarte voraus. Alle drei Preise sind wie bei
 jedem anderen Shopartikel frei wählbar.
 
-Mehrere gekaufte Prozent-Perks addieren sich. Jedes konkrete Angebot kann pro
-Browser-Tab genau einmal gekauft werden; Käufe und Perks bleiben beim Neuladen
-erhalten und sind wie der übrige Loot-Zustand an Kurs-URL, Kursversion und
-Quellstand gebunden. Bereits anderweitig gefundene Werkzeuge, Puzzleteile, die
-Atlaskarte oder Atlas-Freischaltungen werden als „Schon vorhanden“ angezeigt.
-Für Preise und Ressourcenangebote muss
-`@Ressourcen(...)` aktiviert sein; Energieangebote benötigen dessen dritten Wert.
+Mehrere gekaufte Prozent-Perks addieren sich. Kaufzähler, Futterportionen
+und Freischaltungen bleiben beim Neuladen erhalten. Sie sind an Browser-Tab,
+Kurs-URL, Kursversion und Quellstand gebunden. Bereits anderweitig gefundene
+Werkzeuge, Puzzleteile und Freischaltungen werden als „Schon vorhanden“
+angezeigt. Der Shop benötigt `@Ressourcen(...)`. Energie als Preis, Artikel
+oder Futterbelohnung benötigt den dritten Wert dieses Makros. Guthaben,
+gekaufter Artikel und Kaufzähler werden gemeinsam gespeichert. Wenn der
+Browser den Spielstand nicht speichern kann, wird der Kauf abgebrochen
+und du kannst es erneut versuchen.
 
 Die Axtstufen addieren sich nicht: Es gilt immer die beste gefundene oder
 gekaufte Stufe. Eine bessere Axt kann schon vor der eigentlichen `@Axt`

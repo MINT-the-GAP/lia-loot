@@ -1,4 +1,8 @@
 import { createExplorationToolGraphic } from "./exploration-visual.ts"
+import { catVariantLabel } from "./cat-catalog.ts"
+import { createCatFoodGraphic } from "./cat-food-visual.ts"
+import { createCatGraphic } from "./cat-visual.ts"
+import { createKeyGraphic } from "./key-visual.ts"
 import { createFlashlightGraphic } from "./flashlight-visual.ts"
 import { createHighscoreInfoGraphic } from "./highscore-info.ts"
 import { KEY_COLOR_DETAILS } from "./key-colors.ts"
@@ -17,6 +21,7 @@ import {
   type ShopOffer,
   type ShopPerkKind,
   type ShopPrice,
+  type ShopProduct,
 } from "./shop-options.ts"
 import type { ResourceState } from "./types.ts"
 
@@ -28,11 +33,13 @@ export type ShopOfferState =
   | "insufficient"
   | "owned"
   | "purchased"
+  | "sold-out"
   | "unavailable"
 
 export interface ShopAvailability {
   message: string
   state: ShopOfferState
+  remaining?: number
 }
 
 export interface ShopPurchaseResult {
@@ -41,8 +48,8 @@ export interface ShopPurchaseResult {
 }
 
 export interface ShopController {
-  availability(purchaseId: string, offer: ShopOffer): ShopAvailability
-  buy(purchaseId: string, offer: ShopOffer): ShopPurchaseResult
+  availability(purchaseId: string, offer: ShopOffer, host: HTMLElement): ShopAvailability
+  buy(purchaseId: string, offer: ShopOffer, host: HTMLElement): ShopPurchaseResult
   resources(): ResourceState | null
 }
 
@@ -127,13 +134,16 @@ function perkGraphic(
 function productGraphic(offer: ShopOffer, ownerDocument: Document): SVGElement {
   const product = offer.product
   if (product.kind === "tool") {
-    if (product.tool === "shovel" || product.tool === "watering-can") {
+    if (product.tool === "axe" || product.tool === "shovel" || product.tool === "watering-can") {
       return createExplorationToolGraphic(product.tool, ownerDocument)
     }
     return product.tool === "magnifier"
       ? createMagnifierGraphic()
       : createFlashlightGraphic()
   }
+  if (product.kind === "key") return createKeyGraphic(product.color)
+  if (product.kind === "cat") return createCatGraphic(ownerDocument, product.variant)
+  if (product.kind === "food") return createCatFoodGraphic(ownerDocument)
   if (product.kind === "puzzle-piece") {
     return createPuzzlePieceGraphic(product.color, product.number)
   }
@@ -159,16 +169,31 @@ function productGraphic(offer: ShopOffer, ownerDocument: Document): SVGElement {
   return createAtlasGraphic(ownerDocument)
 }
 
-function productText(offer: ShopOffer): { description: string; title: string } {
-  const product = offer.product
+export function shopProductText(product: ShopProduct): { description: string; title: string } {
   if (product.kind === "tool") {
     const title = {
+      axe: "Steinaxt",
       flashlight: "Taschenlampe",
       magnifier: "Lupe",
       shovel: "Schaufel",
       "watering-can": "Gießkanne",
     }[product.tool]
     return { description: "Werkzeug dauerhaft ins Inventar legen.", title }
+  }
+  if (product.kind === "key") {
+    return {
+      description: "Öffnet ein Schloss in derselben Farbe.",
+      title: `Schlüssel · ${KEY_COLOR_DETAILS[product.color].label}`,
+    }
+  }
+  if (product.kind === "cat") {
+    return { description: "Schaltet die Variante frei und wählt sie aus.", title: catVariantLabel(product.variant) }
+  }
+  if (product.kind === "food") {
+    return {
+      description: `Belohnung beim Füttern: ${shopProductText(product.reward).title}.`,
+      title: "Katzenfutter",
+    }
   }
   if (product.kind === "puzzle-piece") {
     return {
@@ -304,15 +329,14 @@ function balanceElement(ownerDocument: Document): HTMLDivElement {
 }
 
 function buttonText(availability: ShopAvailability): string {
-  return availability.state === "available"
-    ? "Kaufen"
-    : availability.state === "insufficient"
-      ? "Nicht genug"
-      : availability.state === "purchased"
-        ? "Gekauft"
-        : availability.state === "owned"
-          ? "Schon vorhanden"
-          : "Nicht verfügbar"
+  switch (availability.state) {
+    case "available": return "Kaufen"
+    case "insufficient": return "Nicht genug"
+    case "purchased": return "Gekauft"
+    case "sold-out": return "Ausverkauft"
+    case "owned": return "Schon vorhanden"
+    case "unavailable": return "Nicht verfügbar"
+  }
 }
 
 function offerCard(
@@ -321,7 +345,7 @@ function offerCard(
   ownerDocument: Document,
 ): HTMLElement {
   const id = purchaseId(host, offer)
-  const availability = controller?.availability(id, offer) ?? {
+  const availability = controller?.availability(id, offer, host) ?? {
     message: "Der Shop wird noch geladen.",
     state: "unavailable" as const,
   }
@@ -351,12 +375,23 @@ function offerCard(
 
   const copy = ownerDocument.createElement("div")
   copy.className = "loot-shop-offer__copy"
-  const text = productText(offer)
+  const text = shopProductText(offer.product)
   const title = ownerDocument.createElement("h3")
   title.textContent = text.title
   const description = ownerDocument.createElement("p")
   description.textContent = text.description
   copy.append(title, description, priceElement(offer.price, ownerDocument))
+  if (availability.remaining !== undefined) {
+    const stock = ownerDocument.createElement("p")
+    stock.className = "loot-shop-offer__stock"
+    stock.textContent = `Restbestand: ${availability.remaining}`
+    copy.appendChild(stock)
+  }
+  if (availability.state === "unavailable") {
+    const reason = ownerDocument.createElement("p")
+    reason.textContent = availability.message
+    copy.appendChild(reason)
+  }
 
   const action = ownerDocument.createElement("button")
   action.type = "button"
@@ -366,8 +401,9 @@ function offerCard(
   action.textContent = buttonText(availability)
   action.title = availability.message
   action.addEventListener("click", () => {
-    if (!controller || !activeDialog) return
-    const result = controller.buy(id, offer)
+    if (!controller || activeDialog?.host !== host) return
+    const result = controller.buy(id, offer, host)
+    if (activeDialog?.host !== host) return
     activeDialog.message = result.message
     renderDialog(false, offer.index)
   })
@@ -406,10 +442,20 @@ function installKeyListener(): void {
     if (focusable.length === 0) return
     const first = focusable[0]
     const last = focusable[focusable.length - 1]
-    if (event.shiftKey && document.activeElement === first) {
+    const focus = document.activeElement
+    if (!focus || !focusable.includes(focus as HTMLElement)) {
+      event.preventDefault()
+      const ordered = event.shiftKey ? [...focusable].reverse() : focusable
+      const direction = event.shiftKey ? Node.DOCUMENT_POSITION_PRECEDING : Node.DOCUMENT_POSITION_FOLLOWING
+      const adjacent = focus && activeDialog.overlay.contains(focus)
+        ? ordered.find((button) => focus.compareDocumentPosition(button) & direction)
+        : null
+      const target = adjacent ?? ordered[0]
+      target.focus()
+    } else if (event.shiftKey && focus === first) {
       event.preventDefault()
       last.focus()
-    } else if (!event.shiftKey && document.activeElement === last) {
+    } else if (!event.shiftKey && focus === last) {
       event.preventDefault()
       first.focus()
     }
@@ -420,6 +466,11 @@ function renderDialog(initial: boolean, preferredOffer?: number): void {
   const active = activeDialog
   if (!active) return
   const ownerDocument = active.overlay.ownerDocument
+  const scrollTop = active.overlay.querySelector<HTMLElement>(".loot-shop-dialog")?.scrollTop ?? 0
+  const focused = ownerDocument.activeElement
+  const hadDialogFocus = focused !== null && active.overlay.contains(focused)
+  const focusedOffer = focused?.closest<HTMLElement>("[data-loot-shop-offer]")
+  const focusIndex = preferredOffer ?? (focusedOffer ? Number(focusedOffer.dataset.lootShopOffer) : undefined)
   const parsed = parseShopOptions(active.host.getAttribute("data-options") ?? "")
   const panel = ownerDocument.createElement("section")
   panel.className = "loot-shop-dialog"
@@ -440,10 +491,6 @@ function renderDialog(initial: boolean, preferredOffer?: number): void {
   close.addEventListener("click", closeDialog)
   header.append(heading, close)
 
-  const intro = ownerDocument.createElement("p")
-  intro.className = "loot-shop-dialog__intro"
-  intro.textContent = "Kaufe einmalige Gegenstände und dauerhafte Verbesserungen."
-
   const offers = ownerDocument.createElement("div")
   offers.className = "loot-shop-offers"
   parsed.offers.forEach((offer) => offers.appendChild(offerCard(active.host, offer, ownerDocument)))
@@ -453,7 +500,7 @@ function renderDialog(initial: boolean, preferredOffer?: number): void {
   status.setAttribute("aria-live", "polite")
   status.textContent = active.message
 
-  panel.append(header, intro, balanceElement(ownerDocument))
+  panel.append(header, balanceElement(ownerDocument))
   if (parsed.errors.length > 0) {
     const warning = ownerDocument.createElement("p")
     warning.className = "loot-shop-dialog__warning"
@@ -463,13 +510,16 @@ function renderDialog(initial: boolean, preferredOffer?: number): void {
   panel.append(offers, status)
   active.overlay.replaceChildren(panel)
 
-  const preferred = preferredOffer === undefined
-    ? null
-    : active.overlay.querySelector<HTMLButtonElement>(
-        `[data-loot-shop-offer="${preferredOffer}"] .loot-shop-offer__buy:not([disabled])`,
-      )
-  if (preferred) preferred.focus({ preventScroll: true })
-  else if (initial) close.focus({ preventScroll: true })
+  panel.scrollTop = scrollTop
+  if (focusIndex !== undefined) {
+    const card = panel.querySelector<HTMLElement>(`[data-loot-shop-offer="${focusIndex}"]`)
+    const buy = card?.querySelector<HTMLButtonElement>(".loot-shop-offer__buy:not([disabled])")
+    if (card && !buy) card.tabIndex = -1
+    const target = buy ?? card ?? close
+    target.focus({ preventScroll: true })
+  } else if (initial || hadDialogFocus) {
+    close.focus({ preventScroll: true })
+  }
 }
 
 function openDialog(host: HTMLElement, opener: HTMLButtonElement): void {
@@ -495,12 +545,13 @@ function renderShop(host: HTMLElement): void {
   const button = host.ownerDocument.createElement("button")
   button.type = "button"
   button.className = "loot-shop-building-button"
-  button.disabled = parsed.offers.length === 0
   button.setAttribute(
     "aria-label",
-    parsed.offers.length === 1
-      ? "Loot-Laden mit einem Angebot öffnen"
-      : `Loot-Laden mit ${parsed.offers.length} Angeboten öffnen`,
+    parsed.offers.length === 0
+      ? "Loot-Laden ohne gültige Angebote öffnen"
+      : parsed.offers.length === 1
+        ? "Loot-Laden mit einem Angebot öffnen"
+        : `Loot-Laden mit ${parsed.offers.length} Angeboten öffnen`,
   )
   button.appendChild(buildingGraphic(host.ownerDocument))
   const label = host.ownerDocument.createElement("span")

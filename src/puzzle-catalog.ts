@@ -2,6 +2,7 @@ import type {
   CoursePuzzleDiscovery,
   CoursePuzzleGateDeclaration,
   CoursePuzzlePieceDeclaration,
+  CoursePuzzleShopPiece,
 } from "./puzzle-declarations.ts"
 import type { KeyColor } from "./key-colors.ts"
 import {
@@ -11,11 +12,15 @@ import {
   type ParsedPuzzlePieceOptions,
 } from "./puzzle-options.ts"
 import type { PuzzleGateConfiguration } from "./puzzle-store.ts"
+import {
+  auditPuzzleBudget, puzzleOfferBlock, puzzleOfferLocation, type PuzzleShopBudget,
+} from "./puzzle-shop-audit.ts"
 
 export interface PuzzlePieceDefinition
   extends CoursePuzzlePieceDeclaration,
     ParsedPuzzlePieceOptions {
   id: string
+  shopOnly?: true
 }
 
 export interface PuzzleGateDefinition
@@ -27,6 +32,7 @@ export interface PuzzleGateDefinition
 
 export interface PuzzleCatalog {
   errors: string[]
+  warnings: string[]
   gates: PuzzleGateDefinition[]
   pieces: PuzzlePieceDefinition[]
   signature: string
@@ -121,8 +127,11 @@ export function buildPuzzleCatalog(
   discovery: CoursePuzzleDiscovery,
 ): PuzzleCatalog {
   const errors: string[] = []
+  const warnings: string[] = []
   const gates: PuzzleGateDefinition[] = []
   const pieces: PuzzlePieceDefinition[] = []
+  const shopOnlySources: CoursePuzzlePieceDeclaration[] = []
+  const previousShopBudgets: PuzzleShopBudget[] = []
 
   for (const declaration of discovery.gates) {
     const gate = parsedGate(declaration)
@@ -167,6 +176,11 @@ export function buildPuzzleCatalog(
     }
   }
 
+  gates.sort((left, right) => left.sourceOrder - right.sourceOrder)
+  const puzzleGateSections = new Map<KeyColor, number>()
+  for (const [color, group] of gatesByColor) {
+    if (group.length === 1) puzzleGateSections.set(color, group[0].section)
+  }
   const piecesByColor = new Map<KeyColor, PuzzlePieceDefinition[]>()
   for (const piece of pieces) {
     const group = piecesByColor.get(piece.color!) ?? []
@@ -187,6 +201,8 @@ export function buildPuzzleCatalog(
     }
     const color = gate.color
     const colorPieces = piecesByColor.get(color) ?? []
+    const neededOffers: CoursePuzzleShopPiece[][] = []
+    const shopPieces = (discovery.shopPieces ?? []).filter((piece) => piece.color === color)
     for (const piece of colorPieces) {
       if (!piece.valid) {
         addGateError(
@@ -203,7 +219,46 @@ export function buildPuzzleCatalog(
     for (const expected of gate.pattern) {
       const count = counts.get(expected) ?? 0
       if (count === 0) {
-        addGateError(gate, "Das Puzzleteil " + expected + " fehlt.")
+        const offers = shopPieces.filter((piece) => piece.number === expected)
+        const previousSource = offers.find((piece) =>
+          piece.section < gate.section || (piece.section === gate.section && piece.sourceOrder < gate.sourceOrder),
+        )
+        // Preserve the saved signature when stricter diagnostics change the chosen offer.
+        if (previousSource) {
+          shopOnlySources.push({
+            gated: false,
+            options: colorName(color) + "; " + expected,
+            section: previousSource.section,
+            sourceOrder: previousSource.sourceOrder,
+          })
+        }
+        const available: CoursePuzzleShopPiece[] = []
+        const blocked: string[] = []
+        for (const offer of offers) {
+          const reason = puzzleOfferBlock(offer, gate, color, discovery.economy, puzzleGateSections)
+          if (reason) blocked.push(`Puzzletor ${colorName(color)} (Folie ${gate.section + 1}): Puzzleteil ${expected} ${reason} (${puzzleOfferLocation(offer)}).`)
+          else available.push(offer)
+        }
+        const source = available[0]
+        if (source) {
+          neededOffers.push(available)
+          const declaration = {
+            gated: false,
+            options: colorName(color) + "; " + expected,
+            section: source.section,
+            sourceOrder: source.sourceOrder,
+          }
+          const piece = parsedPiece(declaration)
+          if (piece) {
+            pieces.push({ ...piece, shopOnly: true })
+          } else {
+            addGateError(gate, "Das Puzzleteil " + expected + " konnte nicht übernommen werden.")
+          }
+        } else if (blocked.length) {
+          blocked.forEach((problem) => addGateError(gate, problem))
+        } else {
+          addGateError(gate, "Das Puzzleteil " + expected + " fehlt.")
+        }
       } else if (count > 1) {
         addGateError(
           gate,
@@ -228,6 +283,19 @@ export function buildPuzzleCatalog(
         )
       }
     }
+    if (gate.valid && gate.errors.length === 0 && neededOffers.length && discovery.economy) {
+      const budget = { gate, groups: neededOffers }
+      const result = auditPuzzleBudget(discovery.economy, budget, previousShopBudgets)
+      if (result) {
+        const offers = neededOffers.flat().map((offer) =>
+          `Puzzleteil ${offer.number} (${puzzleOfferLocation(offer)})`,
+        )
+        const message = `Puzzletor ${colorName(color)} (Folie ${gate.section + 1}), ${offers.join(", ")}: ${result.reason}`
+        if (result.error) addGateError(gate, message)
+        else warnings.push(message)
+      }
+      if (!gate.onlyOnSlide && gate.valid) previousShopBudgets.push(budget)
+    }
     gate.valid = gate.valid && gate.errors.length === 0
   }
 
@@ -242,13 +310,13 @@ export function buildPuzzleCatalog(
     )
   }
 
-  gates.sort((left, right) => left.sourceOrder - right.sourceOrder)
   pieces.sort((left, right) => left.sourceOrder - right.sourceOrder)
   return {
     errors,
+    warnings,
     gates,
     pieces,
-    signature: puzzleSignature(discovery),
+    signature: puzzleSignature({ ...discovery, pieces: [...discovery.pieces, ...shopOnlySources] }),
   }
 }
 

@@ -21,13 +21,13 @@ export class CatCompanionStore {
 
   collect(variant: CatVariant = DEFAULT_CAT_VARIANT): boolean {
     if (this.current.unlocked.includes(variant)) return false
-    this.current = {
+    const next: CatCompanionState = {
       ...this.current,
       version: 3,
       unlocked: [...this.current.unlocked, variant],
       selected: variant,
     }
-    saveCatCompanion(this.current)
+    saveCatCompanion(next, () => { this.current = next })
     return true
   }
 
@@ -58,12 +58,12 @@ export class CatCompanionStore {
 
   collectCollar(color: CatCollarColor): boolean {
     if (this.current.unlockedCollars.includes(color)) return false
-    this.current = {
+    const next = {
       ...this.current,
       unlockedCollars: [...this.current.unlockedCollars, color],
       selectedCollar: color,
     }
-    saveCatCompanion(this.current)
+    saveCatCompanion(next, () => { this.current = next })
     return true
   }
 

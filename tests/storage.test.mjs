@@ -2,6 +2,7 @@ import assert from "node:assert/strict"
 import test from "node:test"
 
 import { ResourceStore } from "../src/resource-store.ts"
+import { commitShopTransaction } from "../src/shop-transaction.ts"
 
 function withBrowserSession(search, run) {
   const previous = globalThis.window
@@ -25,6 +26,34 @@ function withBrowserSession(search, run) {
     else globalThis.window = previous
   }
 }
+
+test("liest den alten Bestand auch wenn die separate Migration abgewiesen wird", () => {
+  withBrowserSession("?shop-wallet-migration", (values) => {
+    const first = new ResourceStore()
+    first.configure(8, 4)
+    first.exchange({ gold: 2, diamonds: 1 })
+
+    const prefix = "lia-loot:resources:v1:"
+    const canonical = [...values.keys()].find((key) => key.startsWith(prefix))
+    const legacy = prefix + encodeURIComponent("https://example.test/course/?shop-wallet-migration")
+    values.set(legacy, values.get(canonical))
+    values.delete(canonical)
+    const original = window.sessionStorage.setItem
+    window.sessionStorage.setItem = (key, value) => {
+      if (key === canonical) throw new Error("Migration nicht beschreibbar")
+      original(key, value)
+    }
+
+    const restored = new ResourceStore()
+    assert.equal(restored.configure(8, 4).gold, 6)
+    assert.equal(restored.state().diamonds, 3)
+    assert.equal(commitShopTransaction(() => restored.exchange({ gold: 1, diamonds: 1 })), "committed")
+
+    const reloaded = new ResourceStore()
+    assert.equal(reloaded.configure(8, 4).gold, 5)
+    assert.equal(reloaded.state().diamonds, 2)
+  })
+})
 
 test("persistiert Truhenfortschritt getrennt nach Belohnungstyp", () => {
   withBrowserSession("?typed-chests", () => {
