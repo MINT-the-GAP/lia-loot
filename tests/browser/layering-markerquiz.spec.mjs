@@ -1,16 +1,45 @@
 import { expect, test } from "./playwright-fixtures.mjs"
 
+const testOrigin = "http://127.0.0.1:4173"
 const editorPath = "/node_modules/@liascript/editor/dist/index.html"
 const fixturePath = "/tests/browser/fixtures/layering-markerquiz.md"
+const importRoot = "/tests/browser/fixtures/layering-imports"
+const pinnedImports = {
+  dynflex: "https://raw.githubusercontent.com/MINT-the-GAP/lia-DynFlex/9ef8f05c0eae8b51e183efbfe34c5b38e41488c8/",
+  marker: "https://raw.githubusercontent.com/MINT-the-GAP/lia-marker/ecb68037026e8e9db6fae4bf23033ff89cff54a2/",
+}
+const importFiles = [
+  ["README.md", "text/markdown; charset=utf-8"],
+  ["dist/index.js", "text/javascript; charset=utf-8"],
+]
+const pinnedFiles = new Map()
+
+// Serve the pinned templates and their actual scripts from the fixture's origin.
+test.beforeAll(async () => {
+  await Promise.all(Object.entries(pinnedImports).flatMap(([name, base]) =>
+    importFiles.map(async ([file, contentType]) => {
+      const url = new URL(file, base)
+      const response = await fetch(url, { signal: AbortSignal.timeout(20_000) })
+      if (!response.ok) throw new Error(`Fixture import ${url} returned HTTP ${response.status}`)
+      const body = Buffer.from(await response.arrayBuffer())
+      pinnedFiles.set(`${importRoot}/${name}/${file}`, { body, contentType })
+    }),
+  ))
+})
 const dynFlexLockSelector =
   "[data-loot-lock-button][data-loot-lock-target=dynflex]"
 
 function editorUrl() {
-  const courseUrl = new URL(fixturePath, "http://127.0.0.1:4173").href
+  const courseUrl = new URL(fixturePath, testOrigin).href
   return `${editorPath}?${courseUrl}`
 }
 
 async function openFixture(page) {
+  await page.route(`${testOrigin}${importRoot}/**`, async (route) => {
+    const { pathname } = new URL(route.request().url())
+    const file = pinnedFiles.get(pathname)
+    await route.fulfill(file ?? { status: 404 })
+  })
   await page.setViewportSize({ height: 720, width: 1280 })
   await page.goto(editorUrl(), {
     timeout: 30_000,
@@ -177,7 +206,9 @@ test("hält ein überlappendes Einstellungsmenü über dem DynFlex-Schloss bedie
   )
   const largerFont = settingsMenu.locator("button.lia-fontscale__lvl-2")
   const defaultFont = settingsMenu.locator("button.lia-fontscale__lvl-1")
+  const lock = page.locator(dynFlexLockSelector)
 
+  await expect(lock).toBeVisible()
   await expect(settingsTrigger).toBeVisible()
   await settingsTrigger.click()
   await expect(settingsTrigger).toHaveAttribute("aria-expanded", "true")
@@ -187,6 +218,7 @@ test("hält ein überlappendes Einstellungsmenü über dem DynFlex-Schloss bedie
 
   await scrollDynFlexToViewportTop(page)
   await expect(settingsMenu).toBeVisible()
+  await expect(lock).toBeVisible()
   const stack = await overlapStack(
     page,
     "#lia-support-menu .lia-fontscale__lvl-2",

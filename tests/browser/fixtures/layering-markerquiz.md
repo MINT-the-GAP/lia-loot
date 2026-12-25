@@ -5,8 +5,8 @@ language: de
 mode:     Textbook
 comment:  Deterministische Browser-Regression für Schloss-Layer und Markerquiz-Ressourcen.
 
-import: https://raw.githubusercontent.com/MINT-the-GAP/lia-DynFlex/9ef8f05c0eae8b51e183efbfe34c5b38e41488c8/README.md
-import: https://raw.githubusercontent.com/MINT-the-GAP/lia-marker/ecb68037026e8e9db6fae4bf23033ff89cff54a2/README.md
+import: ./layering-imports/dynflex/README.md
+import: ./layering-imports/marker/README.md
 import: ../../../README.md
 -->
 
